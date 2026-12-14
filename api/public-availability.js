@@ -1,5 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
-import { DEFAULT_SETTINGS, SLOTS, publicDayStatus, publicSlotStatus } from "../src/lib/availability.js";
+import { DEFAULT_SETTINGS, SLOTS, publicDayStatus, publicSlotStatus, slotStatus } from "../src/lib/availability.js";
 
 const SUPABASE_URL = "https://cnhntxoxrvjajeyvibnu.supabase.co";
 
@@ -13,7 +13,7 @@ function daysInMonth(ym) {
 export default async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
 
-  const { month, date } = req.query;
+  const { month, date, slot, people } = req.query;
   if (!month || !/^\d{4}-\d{2}$/.test(month)) {
     res.status(400).json({ error: "month (YYYY-MM) is required" });
     return;
@@ -55,7 +55,14 @@ export default async function handler(req, res) {
       }
     }
 
-    res.status(200).json({ days, slots });
+    // 指定の人数が入るかどうかだけを返す（残り人数は返さない）
+    let fits;
+    if (slots && SLOTS.includes(slot) && Number(people) > 0) {
+      const st = slotStatus(date, slot, reservations || [], settings);
+      fits = !st.closed && st.remaining >= Number(people);
+    }
+
+    res.status(200).json({ days, slots, fits });
   } catch (e) {
     console.error("public-availability error", e);
     res.status(500).json({ error: "internal error" });

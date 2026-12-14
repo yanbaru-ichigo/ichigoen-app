@@ -46,6 +46,7 @@ const FARM = {
   name: "やんばるいちご園",
   email: "yanbaru.1066@gmail.com",
   tel: "080-7806-1077",
+  telHours: "9:00〜17:00（月曜・金曜定休）",
   mapUrl: "https://www.google.com/maps/place/%E3%82%84%E3%82%93%E3%81%B0%E3%82%8B%E3%81%84%E3%81%A1%E3%81%94%E5%9C%92/@26.4844974,127.9817773,17z/data=!3m1!4b1!4m6!3m5!1s0x34e501daa8c7b7f7:0xa8d5085d9fda8e06!8m2!3d26.4844974!4d127.9817773!16s%2Fg%2F11fqg74ds2?hl=ja",
   instagram: "https://www.instagram.com/yanbaruichigoen/",
 };
@@ -93,8 +94,8 @@ async function fetchReservations() {
 }
 
 /* 公開向け空き状況（○/△/×の判定結果のみ。定員・予約人数の生データはサーバー側で止める） */
-async function fetchPublicAvailability(month, date) {
-  const params = new URLSearchParams({ month });
+async function fetchPublicAvailability(month, date, party) {
+  const params = new URLSearchParams({ month, ...party });
   if (date) params.set("date", date);
   try {
     const res = await fetch(`/api/public-availability?${params.toString()}`);
@@ -338,6 +339,16 @@ function MailPreview({ title, to, body }) {
   );
 }
 
+function PhoneBox() {
+  return (
+    <div className="phone-box">
+      <div className="phone-title">お電話でお問い合わせください</div>
+      <a className="phone-num" href={`tel:${FARM.tel.replace(/-/g, "")}`}>{FARM.tel}</a>
+      {FARM.telHours && <div>営業時間：{FARM.telHours}</div>}
+    </div>
+  );
+}
+
 /* カレンダー */
 function Calendar({ ym, setYm, selected, onSelect, publicDays }) {
   const [year, month] = ym;
@@ -411,6 +422,8 @@ function BookingApp({ goHome }) {
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
   const [done, setDone] = useState(null);
+  const [overCapacity, setOverCapacity] = useState(false);
+  const [checking, setChecking] = useState(false);
 
   // 顧客向け空き状況（○/△/×の判定結果のみ。定員・残り人数の生データは持たない）
   const [publicDays, setPublicDays] = useState({});
@@ -434,6 +447,15 @@ function BookingApp({ goHome }) {
   const people = calcPeople(counts);
   const slotState = date && slot ? publicSlots?.[slot] : null;
 
+  /* 人数が残り枠に入るか確認してから次へ進む */
+  const confirmPeople = async () => {
+    setChecking(true);
+    const res = await fetchPublicAvailability(date.slice(0, 7), date, { slot, people });
+    setChecking(false);
+    if (res.fits === false) setOverCapacity(true);
+    else setStep(3);
+  };
+
   const submit = async () => {
     setSending(true);
     setError("");
@@ -447,7 +469,11 @@ function BookingApp({ goHome }) {
     const result = await bookReservation(r);
     if (!result.ok) {
       if (result.reason === "capacity_exceeded") {
-        setError("申し訳ありません。ただいまこの時間帯の空きが不足しています。別の日時をお選びください。");
+        setOverCapacity(true);
+        setSending(false);
+        setStep(2);
+        await refreshPublicStatus(date);
+        return;
       } else if (result.reason === "closed") {
         setError("申し訳ありません。この時間帯は現在受付を停止しています。別の日時をお選びください。");
       } else {
@@ -475,6 +501,11 @@ function BookingApp({ goHome }) {
     });
     setDone(r);
     setSending(false);
+    // この予約でその日が満員になったら、管理者にメールする
+    const after = await fetchPublicAvailability(r.date.slice(0, 7), r.date);
+    if (after.days?.[r.date] === "full") {
+      sendToGAS({ type: "day_full", date: r.date });
+    }
   };
 
   if (done) {
@@ -505,7 +536,7 @@ function BookingApp({ goHome }) {
       {step === 1 && (
         <div className="card">
           <h2 className="sec-title">ご希望の日付を選択</h2>
-          <Calendar ym={ym} setYm={setYm} selected={date} onSelect={(d) => { setDate(d); setSlot(""); }} publicDays={publicDays} />
+          <Calendar ym={ym} setYm={setYm} selected={date} onSelect={(d) => { setDate(d); setSlot(""); setOverCapacity(false); }} publicDays={publicDays} />
           {date && (
             <>
               <h2 className="sec-title">{jpDate(date)} の時間を選択</h2>
@@ -516,7 +547,7 @@ function BookingApp({ goHome }) {
                   return (
                     <button type="button" key={s} disabled={dis}
                       className={"slot-btn" + (slot === s ? " selected" : "") + (dis ? " disabled" : "")}
-                      onClick={() => setSlot(s)}>
+                      onClick={() => { setSlot(s); setOverCapacity(false); }}>
                       <span className="slot-time">{s}</span>
                       <span className="slot-info">{dis ? "満員" : ss === "few" ? "残りわずか" : "空きあり"}</span>
                     </button>
@@ -542,16 +573,22 @@ function BookingApp({ goHome }) {
                 <div className="cat-label">{c.label}</div>
                 <div className="cat-price">{yen(c.price)}</div>
               </div>
-              <Stepper value={counts[c.key]} onChange={(v) => setCounts({ ...counts, [c.key]: v })} />
+              <Stepper value={counts[c.key]} onChange={(v) => { setCounts({ ...counts, [c.key]: v }); setOverCapacity(false); }} />
             </div>
           ))}
           <div className="total-box">
             <span>合計 {people}名</span>
             <span className="total-yen">{yen(total)}</span>
           </div>
+          {overCapacity && (
+            <>
+              <div className="alert">ご希望の人数は、この時間の予約枠を超えています。</div>
+              <PhoneBox />
+            </>
+          )}
           <div className="btn-row">
             <button type="button" className="btn ghost" onClick={() => setStep(1)}>戻る</button>
-            <button type="button" className="btn primary" disabled={people === 0} onClick={() => setStep(3)}>次へ</button>
+            <button type="button" className="btn primary" disabled={people === 0 || overCapacity || checking} onClick={confirmPeople}>次へ</button>
           </div>
         </div>
       )}
