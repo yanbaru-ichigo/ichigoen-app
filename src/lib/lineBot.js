@@ -1,5 +1,7 @@
 /* LINE予約係：話しかけられた言葉を読み取り、足りない点は聞き返し、確認してから営業設定を変える */
-import { SLOTS, INITIAL_ACTIVE_SLOTS, resolveDay, slotStatus } from "./availability.js";
+import { SLOTS, INITIAL_ACTIVE_SLOTS, resolveDay, slotStatus, publicDayStatus } from "./availability.js";
+import { PRICES } from "./prices.js";
+import { PHONE_MARK } from "./reception.js";
 
 const MAX_DAYS = 93; // 一度に変更できるのは約3か月まで
 const WD = ["日", "月", "火", "水", "木", "金", "土"];
@@ -12,6 +14,7 @@ const HELP = `できること：
 ・「1/10を再開して」
 ・「この時間は営業にして」
 ・「明日の受付表」（PDF）
+・「電話予約」（電話で受けた予約の登録）
 ・「管理画面」
 日付や時間が足りないときは、こちらから聞きます。
 途中でやめるときは「やめる」と送ってください。`;
@@ -235,18 +238,153 @@ function sheetReply(date, settings, reservations) {
   return { reply: `${label(date)}の受付表です。\n予約：${day.length}組 ${sumBy(day, (r) => r.people)}人`, state: null, sheetDate: date };
 }
 
+/* ---------- 電話予約の登録 ---------- */
+const PHONE_WORD = /電話(で)?(の)?(予約|受付)(を)?(登録|入力|追加)?(して|お願いします)?|予約(の)?(登録|追加)/;
+const COUNT_WORD = /(大人|おとな|小学生|小学|シニア|幼児)\s*(?:が|は)?\s*(\d{1,3})\s*(?:人|名)?/g;
+const COUNT_KEYS = { 大人: "adult", おとな: "adult", 小学生: "elem", 小学: "elem", シニア: "senior", 幼児: "child" };
+const TEL = /0\d{1,4}[-ー‐−\s]?\d{1,4}[-ー‐−\s]?\d{3,4}/;
+const peopleOf = (counts) => Object.values(counts).reduce((s, n) => s + n, 0);
+const totalOf = (counts) => Object.entries(counts).reduce((s, [k, n]) => s + n * PRICES[k], 0);
+const countText = (counts) => CAT_NAMES.filter(([k]) => counts[k]).map(([k, name]) => `${name}${counts[k]}`).join("・");
+
+/* 文の中から、分かる項目をすべて拾う。残りは名前の候補 */
+function readBooking(text, today, expect) {
+  let t = ` ${text} `.replace(PHONE_WORD, " ");
+  const got = {};
+  const tel = t.match(TEL);
+  if (tel) {
+    const digits = tel[0].replace(/\D/g, "");
+    if (digits.length === 10 || digits.length === 11) { got.phone = tel[0].trim().replace(/[ー‐−\s]/g, "-"); t = t.replace(tel[0], " "); }
+  }
+  const counts = {};
+  t = t.replace(COUNT_WORD, (_, word, n) => { counts[COUNT_KEYS[word]] = (counts[COUNT_KEYS[word]] || 0) + Number(n); return " "; });
+  if (peopleOf(counts)) got.counts = counts;
+  const day = t.match(new RegExp(DAY_TOKEN));
+  if (day) { got.date = readDay(day[1], today) || undefined; t = t.replace(day[0], " "); }
+  const time = t.match(/(\d{1,2})\s*(?::\s*(\d{2})|時\s*(半)?)/) || (expect === "slot" && t.match(/^\s*(\d{1,2})()()\s*$/));
+  if (time) {
+    let h = Number(time[1]);
+    if (h >= 1 && h <= 8) h += 12;
+    const slot = `${h}:${time[2] || (time[3] ? "30" : "00")}`;
+    if (SLOTS.includes(slot)) got.slot = slot;
+    else got.badTime = slot;
+    t = t.replace(time[0], " ");
+  }
+  got.rest = t.replace(/(^|\s)(名前は?|お名前は?|電話番号は?|で|の|を|に|は|から)(?=\s|$)/g, " ")
+    .replace(/[、,。]/g, " ").replace(/\s+/g, " ").trim().replace(/\s*(様|さん)$/, "");
+  return got;
+}
+
+/* 定員を何人超えるか（0以下なら枠に入る） */
+function overBy(b, settings, reservations) {
+  const st = slotStatus(b.date, b.slot, reservations, settings);
+  const people = peopleOf(b.counts);
+  const slot = st.booked + people - st.capacity;
+  const day = st.dayCapacity != null ? st.dayBooked + people - st.dayCapacity : 0;
+  return Math.max(0, slot, day);
+}
+
+function confirmBooking(b, settings, reservations) {
+  const over = overBy(b, settings, reservations);
+  const lines = [
+    `${label(b.date)} ${b.slot}〜`,
+    `${countText(b.counts)}（${peopleOf(b.counts)}人・${totalOf(b.counts).toLocaleString("ja-JP")}円）`,
+    `${b.name} 様`,
+    `電話 ${b.phone}`,
+    "",
+    over
+      ? `⚠️当日の予約枠を${over}人超過しますが予約しますか？\nその場合は、この予約をもって${label(b.date)}の予約を終了といたします。`
+      : "この内容で登録しますか？",
+  ];
+  return { reply: lines.join("\n"), buttons: ["はい", "いいえ"], state: { ...b, stage: "confirm", over } };
+}
+
+function phoneFlow(text, state, { settings, reservations, today }) {
+  if (state?.stage === "confirm" && /^(はい|ok|おっけー?|お願い(します)?)[。!]?$/i.test(text)) {
+    const b = { ...state };
+    delete b.stage;
+    delete b.over;
+    if (overBy(b, settings, reservations) > state.over) return confirmBooking(b, settings, reservations); // 確認中に予約が増えた
+    if (slotStatus(b.date, b.slot, reservations, settings).closed) return { reply: "この時間は受付が終了したため、登録していません。", state: null };
+    return { reply: "登録します。", state: null, book: { ...b, over: state.over } };
+  }
+
+  const b = state ? { ...state } : { intent: "phone" };
+  delete b.stage;
+  delete b.over;
+  const expect = state?.expect;
+  delete b.expect;
+  const ask = (field, reply, buttons = []) => ({ reply, buttons: [...buttons, "やめる"], state: { ...b, expect: field } });
+
+  let note = "";
+  if (expect === "name") {
+    const name = text.replace(/^(お?名前は?)\s*/, "").replace(/\s*(様|さん)$/, "").trim();
+    if (name && name.length <= 40) b.name = name;
+    else note = "お名前を40文字までで送ってください。\n";
+  } else {
+    const got = readBooking(text, today, expect);
+    for (const k of ["date", "slot", "counts", "phone"]) if (got[k]) b[k] = got[k];
+    if (got.badTime) note = `${got.badTime}の枠はありません。\n`;
+    if (!state && got.rest && got.rest.length <= 40) b.name = got.rest;
+    if (expect === "counts" && !got.counts) note = /子供|子ども|こども|小人/.test(text)
+      ? "お子さまは「小学生」か「幼児」で送ってください。\n"
+      : "料金が変わるので、内訳で送ってください。\n";
+    if (expect === "phone" && !got.phone) note = "電話番号を読み取れませんでした。\n";
+    if (expect === "date" && !got.date) note = "日付を読み取れませんでした。\n";
+  }
+
+  if (!b.date) return ask("date", `${note}電話予約を登録します。いつですか？（例：1/10、明日）`, ["今日", "明日"]);
+  const open = SLOTS.filter((s) => !slotStatus(b.date, s, reservations, settings).closed);
+  if (!open.length) {
+    delete b.date;
+    delete b.slot;
+    return ask("date", `その日は受付していません。受ける場合は、一度「やめる」と送ってから「○/○を再開して」と送ってください。\n別の日なら日付を送ってください。`);
+  }
+  if (b.slot && !open.includes(b.slot)) {
+    note = `${b.slot}は受付していません。\n`;
+    delete b.slot;
+  }
+  if (!b.slot) {
+    const list = open.map((s) => `${s}　残り${slotStatus(b.date, s, reservations, settings).remaining}人`).join("\n");
+    return ask("slot", `${note}${label(b.date)}の時間は？\n${list}`, open.slice(0, 12));
+  }
+  if (!b.counts) return ask("counts", `${note}人数は？（例：大人2 小学生1 シニア1 幼児1）`, ["大人1", "大人2", "大人3", "大人4"]);
+  if (!b.name) return ask("name", `${note}お名前は？`);
+  if (!b.phone) return ask("phone", `${note}電話番号は？（例：090-1234-5678）`);
+  return confirmBooking(b, settings, reservations);
+}
+
+/* データベースに入れる形にする */
+export const bookingRow = (b, id) => ({
+  id, date: b.date, slot: b.slot, counts: { adult: 0, elem: 0, senior: 0, child: 0, ...b.counts },
+  people: peopleOf(b.counts), total: totalOf(b.counts), name: b.name, phone: b.phone, email: "", note: PHONE_MARK,
+});
+
+export const bookingSummary = (b) => `${label(b.date)} ${b.slot}〜\n${b.name} 様 ${peopleOf(b.counts)}人（${countText(b.counts)}）`;
+
+/* 登録した結果、ネット予約がもう入らないか */
+export const isDayFull = (date, reservations, settings) => publicDayStatus(date, reservations, settings) === "full";
+
 /* ---------- 会話の進行 ---------- */
 export function converse(text, state, { settings, reservations, today }) {
   const t = text.normalize("NFKC").trim();
   if (/^(いいえ|やめる?|やめて|キャンセル)[。!]?$/.test(t)) {
     return { reply: state ? "やめました。何も変えていません。" : "分かりました。", state: null };
   }
-  if (state?.stage === "confirm" && /^(はい|ok|おっけー?|お願い(します)?)[。!]?$/i.test(t)) {
+  if (state?.stage === "confirm" && state.intent !== "phone" && /^(はい|ok|おっけー?|お願い(します)?)[。!]?$/i.test(t)) {
     const cmd = { ...state, slot: state.slot || "all" };
     return { reply: `反映しました✅\n${periodText(cmd)}\n${actionText(cmd)}`, state: null, settings: applyCommand(cmd, settings) };
   }
 
   const p = parse(text, today);
+  // 電話予約の入力中。ほかの用事を頼まれたら、そちらに切り替える
+  const asksOther = ["help", "admin", "sheet", "status"].includes(p.intent);
+  const startsPhone = PHONE_WORD.test(t) && !asksOther;
+  if (startsPhone) return phoneFlow(t, null, { settings, reservations, today });
+  if (state?.intent === "phone") {
+    if (!asksOther) return phoneFlow(t, state, { settings, reservations, today });
+    state = null;
+  }
   if (p.intent === "help") return { reply: HELP, state: null };
   if (p.intent === "admin") return { reply: "管理画面を開きます。ログインが必要です。", state: null, adminLink: true };
   const fresh = p.intent && (!state || p.intent !== state.intent || state.stage === "confirm" || p.from);

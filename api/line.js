@@ -1,7 +1,8 @@
 import crypto from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { DEFAULT_SETTINGS } from "../src/lib/availability.js";
-import { converse } from "../src/lib/lineBot.js";
+import { converse, bookingRow, bookingSummary, isDayFull, applyCommand } from "../src/lib/lineBot.js";
+import { GAS_URL } from "../src/lib/prices.js";
 import { sheetQuery } from "./_sheetLink.js";
 
 const SUPABASE_URL = "https://cnhntxoxrvjajeyvibnu.supabase.co";
@@ -32,8 +33,9 @@ export async function POST(request) {
     if (answer.sheetDate) answer.link = { label: "PDFを開く", url: `${SITE_URL}/api/reception?${sheetQuery(secret, answer.sheetDate)}&openExternalBrowser=1` };
     if (answer.adminLink) answer.link = { label: "管理画面を開く", url: `${SITE_URL}/?admin&openExternalBrowser=1` };
     await reply(token, event.replyToken, answer);
-    if (answer.settings) { // 設定が変わったときだけ、他の登録者に知らせる
-      await notifyOthers(db, token, event.source.userId, answer.reply).catch((e) => console.error("line notify failed", e));
+    if (answer.settings) answer.notice = `予約の設定を変えました\n\n${answer.reply.split("\n").slice(1).join("\n")}`;
+    if (answer.notice) { // 何か変わったときだけ、他の登録者に知らせる
+      await notifyOthers(db, token, event.source.userId, answer.notice).catch((e) => console.error("line notify failed", e));
     }
   }
   return new Response("ok");
@@ -73,12 +75,50 @@ async function respond(db, userId, text) {
   const state = saved && Date.now() - saved.at < STATE_LIFETIME ? saved.state : null;
 
   const result = converse(text, state, { settings: await loadSettings(db), reservations: await loadReservations(db, today), today });
-  if (result.settings) {
-    const { error } = await db.from("settings").upsert({ id: "main", data: result.settings });
-    if (error) throw error;
-  }
+  if (result.settings) await saveSettings(db, result.settings);
+  // 会話の続きを先に保存する（「はい」を2回押しても二重に登録しないように）
   await setNote(db, `line_state:${userId}`, result.state ? JSON.stringify({ at: Date.now(), state: result.state }) : null);
-  return result;
+  return result.book ? book(db, result.book, today) : result;
+}
+
+async function saveSettings(db, settings) {
+  const { error } = await db.from("settings").upsert({ id: "main", data: settings });
+  if (error) throw error;
+}
+
+const newId = () => "YIG-" + Array.from({ length: 6 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[crypto.randomInt(32)]).join("");
+
+/* 電話予約の登録。枠を超える場合は、登録したうえでその日の受付を終了する */
+async function book(db, b, today) {
+  const row = bookingRow(b, newId());
+  if (b.over) { // 本人が超過を承知しているので、定員チェックを通さず直接入れる
+    const { error } = await db.from("reservations").insert({ ...row, status: "active", checked_in: false, created_at: new Date().toISOString() });
+    if (error) throw error;
+  } else {
+    const { data, error } = await db.rpc("book_reservation", Object.fromEntries(Object.entries(row).map(([k, v]) => [`p_${k}`, v])));
+    if (error) throw error;
+    if (!data?.[0]?.ok) return { reply: "登録できませんでした。ほかの予約が先に入ったようです。もう一度「電話予約」と送ってください。" };
+  }
+
+  const summary = bookingSummary(b);
+  let closed = "";
+  try {
+    let settings = await loadSettings(db);
+    const full = isDayFull(b.date, await loadReservations(db, today), settings);
+    if (b.over) {
+      settings = applyCommand({ intent: "stop", slot: "all", from: b.date, to: b.date }, settings);
+      await saveSettings(db, settings);
+      closed = "\nこの日の受付は終了しました。";
+    }
+    // ネット予約が入らなくなったら、園にメール（予約サイトと同じ）
+    if (full || b.over) {
+      await fetch(GAS_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ type: "day_full", date: b.date }) });
+    }
+  } catch (e) {
+    console.error("line after booking", e);
+    if (b.over && !closed) closed = "\n⚠️受付の終了に失敗しました。「○/○の予約とめて」と送ってください。";
+  }
+  return { reply: `登録しました✅\n${summary}${closed}`, notice: `電話予約を登録しました\n\n${summary}${closed}` };
 }
 
 async function loadSettings(db) {
@@ -99,7 +139,7 @@ async function loadReservations(db, today) {
 }
 
 /* 変更した本人以外の登録者へお知らせ（こちらから送るので、無料枠の通数に数えられる） */
-async function notifyOthers(db, token, userId, doneText) {
+async function notifyOthers(db, token, userId, notice) {
   const { data, error } = await db.from("app_secrets").select("name").like("name", "line_user:%");
   if (error) throw error;
   const others = data.map((r) => r.name.slice("line_user:".length)).filter((id) => id !== userId);
@@ -108,7 +148,7 @@ async function notifyOthers(db, token, userId, doneText) {
   const headers = { Authorization: `Bearer ${token}` };
   const profile = await fetch(`https://api.line.me/v2/bot/profile/${userId}`, { headers });
   const who = profile.ok ? `${(await profile.json()).displayName}さん` : "ほかの方";
-  const text = `📣 ${who}が予約の設定を変えました\n\n${doneText.split("\n").slice(1).join("\n")}`;
+  const text = `📣 ${who}が${notice}`;
 
   for (const to of others) {
     const res = await fetch("https://api.line.me/v2/bot/message/push", {

@@ -13,6 +13,7 @@ import {
   dayAvailability,
 } from "./lib/availability.js";
 import { receptionSheet, PHONE_MARK } from "./lib/reception.js";
+import { PRICES, GAS_URL } from "./lib/prices.js";
 import { applyChanges } from "./lib/merge.js";
 import { normalizeEmail, isEmailFormat, suggestEmail, domainAcceptsMail } from "./lib/email.js";
 
@@ -26,7 +27,6 @@ const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
 const ADMIN_EMAIL = "yanbaru.1066@gmail.com";
 
 /* ============ GAS連携 ============ */
-const GAS_URL = "https://script.google.com/macros/s/AKfycbwxfRejX5UZ1g4e41SoeGjHKxMtyGtZa8ab5kqvLkyYz0WGXSh6cMYkgRsF-5XiMZJc/exec";
 
 /**
  * GAS にメール送信リクエストを送る（補助機能）。
@@ -55,10 +55,10 @@ const FARM = {
   instagram: "https://www.instagram.com/yanbaruichigoen/",
 };
 const CATS = [
-  { key: "adult", label: "大人（中学生以上）", price: 2500 },
-  { key: "elem", label: "小学生", price: 2000 },
-  { key: "senior", label: "シニア（75歳以上）", price: 2000 },
-  { key: "child", label: "幼児（2歳〜6歳）", price: 1500 },
+  { key: "adult", label: "大人（中学生以上）", price: PRICES.adult },
+  { key: "elem", label: "小学生", price: PRICES.elem },
+  { key: "senior", label: "シニア（75歳以上）", price: PRICES.senior },
+  { key: "child", label: "幼児（2歳〜6歳）", price: PRICES.child },
 ];
 const TERMS = [
   "40分間の時間の中で食べ放題です",
