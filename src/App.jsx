@@ -11,6 +11,8 @@ import {
   resolveDay,
   slotStatus,
   dayAvailability,
+  webClosed,
+  WEB_CLOSE_HOUR,
 } from "./lib/availability.js";
 import { receptionSheet, PHONE_MARK } from "./lib/reception.js";
 import { PRICES, GAS_URL } from "./lib/prices.js";
@@ -386,7 +388,9 @@ function Calendar({ ym, setYm, selected, onSelect, publicDays }) {
           const isPast = iso < today;
           const status = publicDays?.[iso]; // "open" | "few" | "full" | undefined(読み込み中)
           const disabled = isPast || status === "full" || !status;
-          const mark = isPast ? "" : status === "few" ? "△" : status === "open" ? "○" : status === "full" ? "×" : "";
+          // 締め切り後の当日は、押すと電話の案内が出る
+          const tel = !isPast && !disabled && webClosed(iso);
+          const mark = isPast ? "" : tel ? "☎" : status === "few" ? "△" : status === "open" ? "○" : status === "full" ? "×" : "";
           return (
             <button
               type="button"
@@ -406,7 +410,7 @@ function Calendar({ ym, setYm, selected, onSelect, publicDays }) {
           );
         })}
       </div>
-      <div className="cal-legend">○ 空きあり　△ 残りわずか　× 予約不可・満員</div>
+      <div className="cal-legend">○ 空きあり　△ 残りわずか　× 予約不可・満員　☎ お電話で受付</div>
     </div>
   );
 }
@@ -476,8 +480,13 @@ function BookingApp({ goHome }) {
   };
 
   const submit = async () => {
-    setSending(true);
     setError("");
+    if (webClosed(date)) { // 入力中に締め切りを過ぎた
+      setSlot("");
+      setStep(1);
+      return;
+    }
+    setSending(true);
     const r = {
       id: genId(),
       date, slot, counts, total, people,
@@ -557,7 +566,13 @@ function BookingApp({ goHome }) {
         <div className="card">
           <h2 className="sec-title">ご希望の日付を選択</h2>
           <Calendar ym={ym} setYm={setYm} selected={date} onSelect={(d) => { setDate(d); setSlot(""); setOverCapacity(false); }} publicDays={publicDays} />
-          {date && (
+          {date && webClosed(date) && (
+            <>
+              <p className="muted">{jpDate(date)} のネット予約は、当日の朝{WEB_CLOSE_HOUR}時で締め切りました。</p>
+              <PhoneBox />
+            </>
+          )}
+          {date && !webClosed(date) && (
             <>
               <h2 className="sec-title">{jpDate(date)} の時間を選択</h2>
               <div className="slot-list">
@@ -578,7 +593,7 @@ function BookingApp({ goHome }) {
           )}
           <div className="btn-row">
             <button type="button" className="btn ghost" onClick={goHome}>戻る</button>
-            <button type="button" className="btn primary" disabled={!date || !slot} onClick={() => setStep(2)}>次へ</button>
+            <button type="button" className="btn primary" disabled={!date || !slot || webClosed(date)} onClick={() => setStep(2)}>次へ</button>
           </div>
         </div>
       )}

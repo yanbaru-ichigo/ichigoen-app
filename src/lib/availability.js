@@ -12,6 +12,11 @@ export const DEFAULT_SETTINGS = {
   dateSettings: {},
 };
 
+export const WEB_CLOSE_HOUR = 6; // ネット予約は当日の朝6時（日本時間）で締め切る
+
+export function webClosed(dateIso, now = Date.now()) {
+  return now >= Date.parse(`${dateIso}T${String(WEB_CLOSE_HOUR).padStart(2, "0")}:00:00+09:00`);
+}
 export function numOr(v, fallback) {
   return v === "" || v == null ? fallback : Number(v);
 }
