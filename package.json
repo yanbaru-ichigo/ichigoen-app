@@ -9,7 +9,9 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@expo-google-fonts/noto-sans-jp": "0.4.4",
     "@supabase/supabase-js": "^2.39.0",
+    "pdfkit": "0.21.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "xlsx": "^0.18.5",

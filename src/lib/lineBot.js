@@ -11,6 +11,8 @@ const HELP = `できること：
 ・「明日の予約状況」
 ・「1/10を再開して」
 ・「この時間は営業にして」
+・「明日の受付表」（PDF）
+・「管理画面」
 日付や時間が足りないときは、こちらから聞きます。
 途中でやめるときは「やめる」と送ってください。`;
 
@@ -68,6 +70,8 @@ export function parse(text, today) {
   };
 
   if (/使い方|ヘルプ|help/i.test(t)) p.intent = "help";
+  else if (/受付表|受け付け表|受付票|受付シート|PDF/i.test(t)) p.intent = "sheet";
+  else if (/管理(者)?(画面|ページ)/.test(t)) p.intent = "admin";
   else if (/状況|何人|何名|何組|予約(を|は)?(教|見|確認)/.test(t)) p.intent = "status";
   else if (/再開|解除|営業(に|して|する)|開けて|あけて/.test(t)) p.intent = "reopen";
   else if (/定員|\d+\s*(人|名)/.test(t)) p.intent = "capacity";
@@ -222,6 +226,15 @@ function statusText(c, settings, reservations) {
   return `${periodText(c)}の予約\n\n${lines.join("\n") || "予約はありません。"}\n\n【期間の合計】\n${totalText(all)}`;
 }
 
+/* 受付表。リンクはapi/line.jsで付ける */
+function sheetReply(date, settings, reservations) {
+  const day = reservations.filter((r) => r.status === "active" && r.date === date);
+  if (!day.length && SLOTS.every((s) => slotStatus(date, s, [], settings).closed)) {
+    return { reply: `${label(date)}は休園で、予約もありません。`, state: null };
+  }
+  return { reply: `${label(date)}の受付表です。\n予約：${day.length}組 ${sumBy(day, (r) => r.people)}人`, state: null, sheetDate: date };
+}
+
 /* ---------- 会話の進行 ---------- */
 export function converse(text, state, { settings, reservations, today }) {
   const t = text.normalize("NFKC").trim();
@@ -235,6 +248,7 @@ export function converse(text, state, { settings, reservations, today }) {
 
   const p = parse(text, today);
   if (p.intent === "help") return { reply: HELP, state: null };
+  if (p.intent === "admin") return { reply: "管理画面を開きます。ログインが必要です。", state: null, adminLink: true };
   const fresh = p.intent && (!state || p.intent !== state.intent || state.stage === "confirm" || p.from);
   if (!fresh && !state) return { reply: `うまく読み取れませんでした。\n\n${HELP}`, state: null };
   const c = fresh ? { ...p } : { ...state, ...p };
@@ -242,6 +256,11 @@ export function converse(text, state, { settings, reservations, today }) {
   delete c.badTime;
   const ask = (reply, buttons) => ({ reply, buttons: [...buttons, "やめる"], state: c });
 
+  if (c.intent === "sheet") {
+    if (!c.from) return ask("いつの受付表ですか？（例：明日、1/10）", ["今日", "明日"]);
+    if (c.from !== c.to) return ask("受付表は1日ずつです。日付を1つ送ってください。", ["今日", "明日"]);
+    return sheetReply(c.from, settings, reservations);
+  }
   if (!c.from) return ask(`いつですか？\n特定の日か、いつからいつまでかを送ってください。\n${DATE_EXAMPLE}`, ["今日", "明日", "今月全部", "来月全部"]);
   if (rangeDates(c.from, c.to).length > MAX_DAYS) return ask("一度に変更できるのは3か月までです。期間を短くしてください。", []);
   if (c.from > c.to) return ask("期間の始まりと終わりが逆のようです。もう一度送ってください。", []);

@@ -2,8 +2,10 @@ import crypto from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { DEFAULT_SETTINGS } from "../src/lib/availability.js";
 import { converse } from "../src/lib/lineBot.js";
+import { sheetQuery } from "./_sheetLink.js";
 
 const SUPABASE_URL = "https://cnhntxoxrvjajeyvibnu.supabase.co";
+const SITE_URL = "https://ichigoen-app.vercel.app";
 const STATE_LIFETIME = 10 * 60 * 1000; // 途中の会話は10分で忘れる
 
 /* LINE公式アカウントの受け口。LINEからの正しい署名があり、登録済みの人の言葉だけを扱う */
@@ -26,6 +28,9 @@ export async function POST(request) {
       console.error("line error", e);
       answer = { reply: "うまくいきませんでした。何も変わっていない可能性があります。「予約状況」で確認してください。" };
     }
+    // openExternalBrowser=1：LINE内の画面ではなく、スマホのブラウザで開く
+    if (answer.sheetDate) answer.link = { label: "PDFを開く", url: `${SITE_URL}/api/reception?${sheetQuery(secret, answer.sheetDate)}&openExternalBrowser=1` };
+    if (answer.adminLink) answer.link = { label: "管理画面を開く", url: `${SITE_URL}/?admin&openExternalBrowser=1` };
     await reply(token, event.replyToken, answer);
     if (answer.settings) { // 設定が変わったときだけ、他の登録者に知らせる
       await notifyOthers(db, token, event.source.userId, answer.reply).catch((e) => console.error("line notify failed", e));
@@ -115,8 +120,10 @@ async function notifyOthers(db, token, userId, doneText) {
   }
 }
 
-async function reply(token, replyToken, { reply: text, buttons }) {
-  const message = { type: "text", text: text.slice(0, 4900) };
+async function reply(token, replyToken, { reply: text, buttons, link }) {
+  const message = link
+    ? { type: "template", altText: text.slice(0, 400), template: { type: "buttons", text: text.slice(0, 160), actions: [{ type: "uri", label: link.label, uri: link.url }] } }
+    : { type: "text", text: text.slice(0, 4900) };
   if (buttons?.length) {
     message.quickReply = { items: buttons.slice(0, 13).map((b) => ({ type: "action", action: { type: "message", label: b, text: b } })) };
   }

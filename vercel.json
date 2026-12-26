@@ -1,0 +1,7 @@
+{
+  "functions": {
+    "api/reception.js": {
+      "includeFiles": "node_modules/@expo-google-fonts/noto-sans-jp/400Regular/*.ttf"
+    }
+  }
+}
