@@ -13,6 +13,7 @@ import {
   dayAvailability,
 } from "./lib/availability.js";
 import { receptionSheet, PHONE_MARK } from "./lib/reception.js";
+import { normalizeEmail, isEmailFormat, suggestEmail, domainAcceptsMail } from "./lib/email.js";
 
 /* ============ Supabase ============ */
 const SUPABASE_URL = "https://cnhntxoxrvjajeyvibnu.supabase.co";
@@ -419,6 +420,8 @@ function BookingApp({ goHome }) {
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
+  const [email2, setEmail2] = useState("");
+  const [badDomain, setBadDomain] = useState("");
   const [note, setNote] = useState("");
   const [agreed, setAgreed] = useState(false);
   const [error, setError] = useState("");
@@ -458,13 +461,26 @@ function BookingApp({ goHome }) {
     else setStep(3);
   };
 
+  const mail = normalizeEmail(email);
+  const mail2 = normalizeEmail(email2);
+  const suggestion = suggestEmail(mail);
+
+  /* ドメインがメールを受け取れることを確認してから確認画面へ */
+  const confirmInfo = async () => {
+    setChecking(true);
+    const ok = await domainAcceptsMail(mail);
+    setChecking(false);
+    if (ok) setStep(4);
+    else setBadDomain(mail.slice(mail.indexOf("@") + 1));
+  };
+
   const submit = async () => {
     setSending(true);
     setError("");
     const r = {
       id: genId(),
       date, slot, counts, total, people,
-      name: name.trim(), phone: phone.trim(), email: email.trim(),
+      name: name.trim(), phone: phone.trim(), email: mail,
       note: note.trim(),
       createdAt: new Date().toISOString(),
     };
@@ -518,6 +534,7 @@ function BookingApp({ goHome }) {
           <h2 className="done-title">ご予約を承りました</h2>
           <p className="done-sub">予約番号：<b className="rid">{done.id}</b></p>
           <p className="done-note">キャンセルの際に必要になりますので、予約番号をお控えください。</p>
+          <p className="done-note">確認メールを {done.email} にお送りしました。<br />届かない場合は、お手数ですがお電話ください（<a href={`tel:${FARM.tel.replace(/-/g, "")}`}>{FARM.tel}</a>）。</p>
         </div>
         <button type="button" className="btn primary wide" onClick={goHome}>トップへ戻る</button>
       </div>
@@ -605,16 +622,29 @@ function BookingApp({ goHome }) {
             <input value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" placeholder="例）090-1234-5678" />
           </label>
           <label className="fld">メールアドレス<span className="req">必須</span>
-            <input value={email} onChange={(e) => setEmail(e.target.value)} inputMode="email" placeholder="例）hanako@example.com" />
+            <input type="text" inputMode="email" value={email} onChange={(e) => { setEmail(e.target.value); setBadDomain(""); }}
+              onBlur={() => setEmail(mail)} autoCapitalize="none" autoCorrect="off" placeholder="例）hanako@example.com" />
           </label>
+          {suggestion && (
+            <button type="button" className="email-suggest" onClick={() => { setEmail(suggestion); setEmail2(""); setBadDomain(""); }}>
+              もしかして <b>{suggestion}</b> ですか？（タップで直す）
+            </button>
+          )}
+          <label className="fld">メールアドレス（確認のためもう一度）<span className="req">必須</span>
+            <input type="text" inputMode="email" value={email2} onChange={(e) => setEmail2(e.target.value)}
+              onPaste={(e) => e.preventDefault()} onDrop={(e) => e.preventDefault()}
+              onBlur={() => setEmail2(mail2)} autoComplete="off" autoCapitalize="none" autoCorrect="off" placeholder="貼り付けはできません" />
+          </label>
+          {mail2 && mail !== mail2 && <div className="alert">メールアドレスが一致していません。</div>}
+          {badDomain && <div className="alert">「@{badDomain}」あてのメールは届かないようです。入力内容をご確認ください。</div>}
           <label className="fld">備考（自由入力）
             <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={3} placeholder="車いすでの来園、アレルギーのご相談など" />
           </label>
           <div className="btn-row">
             <button type="button" className="btn ghost" onClick={() => setStep(2)}>戻る</button>
             <button type="button" className="btn primary"
-              disabled={!name.trim() || !phone.trim() || !email.trim() || !email.includes("@")}
-              onClick={() => setStep(4)}>入力内容を確認</button>
+              disabled={!name.trim() || !phone.trim() || !isEmailFormat(mail) || mail !== mail2 || !!badDomain || checking}
+              onClick={confirmInfo}>{checking ? "確認中…" : "入力内容を確認"}</button>
           </div>
         </div>
       )}
@@ -627,7 +657,7 @@ function BookingApp({ goHome }) {
             <tr><th>人数・料金</th><td>{breakdownLines(counts).map((l) => <div key={l}>{l}</div>)}<div className="conf-total">合計 {people}名　{yen(total)}</div></td></tr>
             <tr><th>お名前</th><td>{name} 様</td></tr>
             <tr><th>電話番号</th><td>{phone}</td></tr>
-            <tr><th>メール</th><td>{email}</td></tr>
+            <tr><th>メール</th><td>{mail}</td></tr>
             <tr><th>備考</th><td>{note || "（なし）"}</td></tr>
           </tbody></table>
           <div className="terms">
@@ -845,7 +875,7 @@ function PhoneBookingForm({ reservations, refresh, settings }) {
     const r = {
       id: genId(),
       date, slot, counts, total, people,
-      name: name.trim(), phone: phone.trim(), email: email.trim(),
+      name: name.trim(), phone: phone.trim(), email: normalizeEmail(email),
       note: `${PHONE_MARK}${note.trim()}`,
       createdAt: new Date().toISOString(),
     };
