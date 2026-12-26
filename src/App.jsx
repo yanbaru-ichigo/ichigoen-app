@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { createClient } from "@supabase/supabase-js";
 import * as XLSX from "xlsx";
+import XLSXStyle from "xlsx-js-style";
 import {
   SLOTS,
   INITIAL_ACTIVE_SLOTS,
@@ -11,6 +12,7 @@ import {
   slotStatus,
   dayAvailability,
 } from "./lib/availability.js";
+import { receptionSheet, PHONE_MARK } from "./lib/reception.js";
 
 /* ============ Supabase ============ */
 const SUPABASE_URL = "https://cnhntxoxrvjajeyvibnu.supabase.co";
@@ -812,6 +814,115 @@ function AdminApp({ session, settings, saveSettings, goHome }) {
   );
 }
 
+/* --- 電話予約の登録 --- */
+const EMPTY_COUNTS = { adult: 0, elem: 0, senior: 0, child: 0 };
+
+function PhoneBookingForm({ reservations, refresh, settings }) {
+  const [open, setOpen] = useState(false);
+  const [date, setDate] = useState("");
+  const [slot, setSlot] = useState("");
+  const [counts, setCounts] = useState(EMPTY_COUNTS);
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [email, setEmail] = useState("");
+  const [note, setNote] = useState("");
+  const [msg, setMsg] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const people = calcPeople(counts);
+  const total = calcTotal(counts);
+  const slots = date
+    ? SLOTS.map((s) => ({ s, st: slotStatus(date, s, reservations, settings) })).filter((x) => !x.st.closed)
+    : [];
+  const st = slots.find((x) => x.s === slot)?.st;
+  const over = !!st && people > st.remaining;
+
+  const register = async () => {
+    setBusy(true);
+    setMsg("");
+    setError("");
+    const r = {
+      id: genId(),
+      date, slot, counts, total, people,
+      name: name.trim(), phone: phone.trim(), email: email.trim(),
+      note: `${PHONE_MARK}${note.trim()}`,
+      createdAt: new Date().toISOString(),
+    };
+    const result = await bookReservation(r);
+    if (!result.ok) {
+      setError(result.reason === "capacity_exceeded" || result.reason === "closed"
+        ? "この時間の予約枠に入りません。「営業設定」で定員を増やしてから、もう一度登録してください。"
+        : "登録できませんでした。時間をおいて再度お試しください。");
+      await refresh();
+      setBusy(false);
+      return;
+    }
+    if (r.email) sendToGAS({ type: "booking", ...r });
+    await refresh();
+    setMsg(`登録しました（${jpDate(date)} ${slot}〜 ${r.name} 様 ${people}名）`);
+    setSlot(""); setCounts(EMPTY_COUNTS); setName(""); setPhone(""); setEmail(""); setNote("");
+    setBusy(false);
+    const after = await fetchPublicAvailability(r.date.slice(0, 7), r.date);
+    if (after.days?.[r.date] === "full") sendToGAS({ type: "day_full", date: r.date });
+  };
+
+  if (!open) {
+    return (
+      <div className="card">
+        <button type="button" className="btn primary wide" onClick={() => setOpen(true)}>電話予約を登録する</button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="card">
+      <h2 className="sec-title">電話予約の登録</h2>
+      {msg && <div className="toast">{msg}</div>}
+      <label className="fld">日付<span className="req">必須</span>
+        <input type="date" min={todayStr()} value={date} onChange={(e) => { setDate(e.target.value); setSlot(""); setMsg(""); setError(""); }} />
+      </label>
+      <label className="fld">時間<span className="req">必須</span>
+        <select value={slot} onChange={(e) => { setSlot(e.target.value); setError(""); }}>
+          <option value="">{date && slots.length === 0 ? "この日は営業していません" : "選択してください"}</option>
+          {slots.map(({ s, st: x }) => <option key={s} value={s}>{s}（残り{x.remaining}名）</option>)}
+        </select>
+      </label>
+      {CATS.map((c) => (
+        <div key={c.key} className="cat-row">
+          <div className="cat-label">{c.label}</div>
+          <Stepper value={counts[c.key]} onChange={(v) => { setCounts({ ...counts, [c.key]: v }); setError(""); }} />
+        </div>
+      ))}
+      <div className="total-box">
+        <span>合計 {people}名</span>
+        <span className="total-yen">{yen(total)}</span>
+      </div>
+      <label className="fld">お名前<span className="req">必須</span>
+        <input value={name} onChange={(e) => setName(e.target.value)} />
+      </label>
+      <label className="fld">電話番号<span className="req">必須</span>
+        <input value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" />
+      </label>
+      <label className="fld">メールアドレス（入力すると予約確認メールを送ります）
+        <input value={email} onChange={(e) => setEmail(e.target.value)} inputMode="email" />
+      </label>
+      <label className="fld">備考
+        <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} />
+      </label>
+      {over && <div className="alert">残り{st.remaining}名の枠を超えています。「営業設定」で定員を増やすと登録できます。</div>}
+      {error && <div className="alert">{error}</div>}
+      <div className="btn-row">
+        <button type="button" className="btn ghost" onClick={() => { setOpen(false); setMsg(""); setError(""); }}>閉じる</button>
+        <button type="button" className="btn primary" onClick={register}
+          disabled={busy || !date || !slot || people === 0 || over || !name.trim() || !phone.trim() || (!!email.trim() && !email.includes("@"))}>
+          {busy ? "登録中…" : "登録する"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /* --- 予約状況（月別・日別・時間帯別 + Excel出力） --- */
 function AdminDash({ reservations, refresh, settings }) {
   const n = new Date();
@@ -850,7 +961,7 @@ function AdminDash({ reservations, refresh, settings }) {
     if (ok) {
       await refresh();
       // GAS に管理者キャンセル通知を送る
-      sendToGAS({
+      if (cancelTarget.email) sendToGAS({
         type: "admin_cancel",
         id: cancelTarget.id,
         date: cancelTarget.date,
@@ -907,8 +1018,20 @@ function AdminDash({ reservations, refresh, settings }) {
     XLSX.writeFile(wb, `やんばるいちご園_予約_${ymStr}.xlsx`);
   };
 
+  const exportReception = () => {
+    const day = reservations.filter((r) => r.date === selDate);
+    const slots = SLOTS.filter((x) =>
+      !slotStatus(selDate, x, reservations, settings).closed || day.some((r) => r.slot === x && r.status === "active"));
+    const ws = receptionSheet(XLSXStyle, `${FARM.name} 受付表　${jpDate(selDate)}`, slots, day);
+    const wb = XLSXStyle.utils.book_new();
+    XLSXStyle.utils.book_append_sheet(wb, ws, "受付表");
+    XLSXStyle.writeFile(wb, `やんばるいちご園_受付表_${selDate}.xlsx`);
+  };
+
   return (
     <>
+      <PhoneBookingForm reservations={reservations} refresh={refresh} settings={settings} />
+
       <div className="card">
         <div className="cal-nav">
           <button type="button" className="cal-arrow" onClick={() => { setYm(month === 0 ? [year - 1, 11] : [year, month - 1]); setSelDate(""); }}>◀</button>
@@ -945,6 +1068,7 @@ function AdminDash({ reservations, refresh, settings }) {
       {selDate && (
         <div className="card">
           <h2 className="sec-title">{jpDate(selDate)}｜時間帯別</h2>
+          <button type="button" className="btn green wide" onClick={exportReception}>この日の受付表をExcel出力（.xlsx）</button>
           {SLOTS.map((s) => {
             const list = reservations.filter((r) => r.date === selDate && r.slot === s);
             const act = list.filter((r) => r.status === "active");

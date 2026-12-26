@@ -98,7 +98,7 @@
 .total-yen { font-size: 22px; color: var(--berry); }
 
 .fld { display: block; margin-bottom: 14px; font-size: 14px; font-weight: 700; }
-.fld input, .fld textarea { display: block; width: 100%; margin-top: 6px; padding: 12px; border: 1.5px solid var(--line); border-radius: 10px; font-size: 16px; font-family: inherit; background: #fff; color: var(--ink); }
+.fld input, .fld textarea, .fld select { display: block; width: 100%; margin-top: 6px; padding: 12px; border: 1.5px solid var(--line); border-radius: 10px; font-size: 16px; font-family: inherit; background: #fff; color: var(--ink); }
 .fld input:focus, .fld textarea:focus { outline: 2px solid var(--berry); border-color: var(--berry); }
 .req { color: var(--berry); font-size: 11px; margin-left: 6px; border: 1px solid var(--berry); border-radius: 4px; padding: 0 4px; }
 
