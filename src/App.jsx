@@ -805,7 +805,7 @@ function AdminApp({ session, settings, saveSettings, goHome }) {
         {[["dash", "予約状況"], ["checkin", "本日の受付"], ["settings", "設定"]].map(([k, l]) => (
           <button type="button" key={k} className={"tab-btn" + (tab === k ? " on" : "")} onClick={() => setTab(k)}>{l}</button>
         ))}
-        <button type="button" className="tab-btn exit" onClick={goHome}>閉じる</button>
+        <button type="button" className="tab-btn exit" onClick={goHome}>管理画面を出る</button>
       </div>
       {tab === "dash" && <AdminDash reservations={reservations} refresh={refreshReservations} settings={settings} />}
       {tab === "checkin" && <AdminCheckin reservations={reservations} refresh={refreshReservations} />}
@@ -913,7 +913,7 @@ function PhoneBookingForm({ reservations, refresh, settings }) {
       {over && <div className="alert">残り{st.remaining}名の枠を超えています。「営業設定」で定員を増やすと登録できます。</div>}
       {error && <div className="alert">{error}</div>}
       <div className="btn-row">
-        <button type="button" className="btn ghost" onClick={() => { setOpen(false); setMsg(""); setError(""); }}>閉じる</button>
+        <button type="button" className="btn ghost" onClick={() => { setOpen(false); setMsg(""); setError(""); }}>入力をやめる</button>
         <button type="button" className="btn primary" onClick={register}
           disabled={busy || !date || !slot || people === 0 || over || !name.trim() || !phone.trim() || (!!email.trim() && !email.includes("@"))}>
           {busy ? "登録中…" : "登録する"}
