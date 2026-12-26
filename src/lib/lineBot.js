@@ -1,0 +1,260 @@
+/* LINE予約係：話しかけられた言葉を読み取り、足りない点は聞き返し、確認してから営業設定を変える */
+import { SLOTS, INITIAL_ACTIVE_SLOTS, resolveDay, slotStatus } from "./availability.js";
+
+const MAX_DAYS = 93; // 一度に変更できるのは約3か月まで
+const WD = ["日", "月", "火", "水", "木", "金", "土"];
+const DATE_EXAMPLE = "（例：1/10、明日、10日、1/10〜1/20、1月全部）";
+
+const HELP = `できること：
+・「1/10の予約とめて」
+・「1/10の11時は30人までOK」
+・「明日の予約状況」
+・「1/10を再開して」
+・「この時間は営業にして」
+日付や時間が足りないときは、こちらから聞きます。
+途中でやめるときは「やめる」と送ってください。`;
+
+/* ---------- 日付の道具（"YYYY-MM-DD"の文字列で扱う） ---------- */
+const toDate = (iso) => new Date(`${iso}T00:00:00Z`);
+const toIso = (d) => d.toISOString().slice(0, 10);
+const addDays = (iso, n) => toIso(new Date(toDate(iso).getTime() + n * 86400000));
+const makeIso = (y, m, d) => {
+  const t = new Date(Date.UTC(y, m - 1, d));
+  return t.getUTCMonth() === m - 1 && t.getUTCDate() === d ? toIso(t) : null;
+};
+const lastDay = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+const label = (iso) => `${Number(iso.slice(5, 7))}月${Number(iso.slice(8))}日（${WD[toDate(iso).getUTCDay()]}）`;
+const rangeDates = (from, to) => {
+  const list = [];
+  for (let d = from; d <= to && list.length <= MAX_DAYS; d = addDays(d, 1)) list.push(d);
+  return list;
+};
+
+const DAY_TOKEN = "(今日|本日|明日|あした|明後日|あさって|\\d{1,2}\\s*/\\s*\\d{1,2}|\\d{1,2}月\\d{1,2}日?|\\d{1,2}日)";
+
+function readDay(token, today, base) {
+  const [ty, tm] = today.split("-").map(Number);
+  if (/今日|本日/.test(token)) return today;
+  if (/明日|あした/.test(token)) return addDays(today, 1);
+  if (/明後日|あさって/.test(token)) return addDays(today, 2);
+  let m = token.match(/(\d{1,2})\s*(?:\/|月)\s*(\d{1,2})/);
+  if (m) {
+    const iso = makeIso(ty, +m[1], +m[2]);
+    return iso && iso >= today ? iso : makeIso(ty + 1, +m[1], +m[2]);
+  }
+  m = token.match(/(\d{1,2})/);
+  if (!m) return null;
+  const [by, bm] = base ? base.split("-").map(Number) : [ty, tm];
+  const iso = makeIso(by, bm, +m[1]);
+  if (iso && iso >= (base || today)) return iso;
+  return makeIso(bm === 12 ? by + 1 : by, bm === 12 ? 1 : bm + 1, +m[1]);
+}
+
+function readMonth(y, m, today) {
+  if (m < 1 || m > 12) return {};
+  const year = makeIso(y, m, lastDay(y, m)) < today ? y + 1 : y;
+  const first = makeIso(year, m, 1);
+  return { from: first < today ? today : first, to: makeIso(year, m, lastDay(year, m)) };
+}
+
+/* ---------- 言葉の読み取り ---------- */
+export function parse(text, today) {
+  let t = text.normalize("NFKC").trim();
+  const p = {};
+  const take = (re) => {
+    const m = t.match(re);
+    if (m) t = t.replace(m[0], " ");
+    return m;
+  };
+
+  if (/使い方|ヘルプ|help/i.test(t)) p.intent = "help";
+  else if (/状況|何人|何名|何組|予約(を|は)?(教|見|確認)/.test(t)) p.intent = "status";
+  else if (/再開|解除|営業(に|して|する)|開けて|あけて/.test(t)) p.intent = "reopen";
+  else if (/定員|\d+\s*(人|名)/.test(t)) p.intent = "capacity";
+  else if (/止|とめ|ストップ|停止|休み|休園|休業|閉め|しめて|中止|クローズ/.test(t)) p.intent = "stop";
+
+  const num = take(/(\d+)\s*(人|名)/);
+  if (num) p.capacity = Number(num[1]);
+
+  // 「1日の合計」「1日全体」は日付の1日ではないので先に取り除く
+  if (take(/(?<![月\/\d])(1日|一日)\s*の?\s*(合計|全体|全部)|合計|全体で/)) p.scope = "day";
+  if (take(/各時間|どの時間も?|毎時間?/)) p.scope = "each";
+  if (take(/終日|全日|(?<![月\/\d])(1日|一日)中|全時間|全部の時間|まるごと/)) p.slot = "all";
+
+  const [ty, tm] = today.split("-").map(Number);
+  const range = take(new RegExp(`${DAY_TOKEN}\\s*(?:から|〜|~|-|ー)\\s*${DAY_TOKEN.slice(0, -1)}|\\d{1,2})(?:まで)?`));
+  const month = !range && take(/(今月|来月|(\d{1,2})月(?!\s*\d))(いっぱい|全部|全て|すべて|全体|中)?/);
+  const single = !range && !month && take(new RegExp(DAY_TOKEN));
+  if (range) {
+    p.from = readDay(range[1], today);
+    p.to = p.from && readDay(range[2], today, p.from);
+  } else if (month) {
+    const m = month[1] === "今月" ? tm : month[1] === "来月" ? (tm % 12) + 1 : Number(month[2]);
+    Object.assign(p, readMonth(month[1] === "来月" && tm === 12 ? ty + 1 : ty, m, today));
+  } else if (single) {
+    p.from = p.to = readDay(single[1], today);
+  }
+  if (!p.from || !p.to) { delete p.from; delete p.to; }
+
+  const time = take(/(\d{1,2})\s*(?::\s*(\d{2})|時\s*(半)?)/);
+  if (time) {
+    let h = Number(time[1]);
+    if (h >= 1 && h <= 8) h += 12; // 「1時」は13時
+    const slot = `${h}:${time[2] || (time[3] ? "30" : "00")}`;
+    if (SLOTS.includes(slot)) p.slot = slot;
+    else p.badTime = slot;
+  }
+  if (!p.slot && !p.scope && /全体|全部/.test(t)) p.slot = "all";
+  return p;
+}
+
+/* ---------- 変更内容の反映 ---------- */
+export function applyCommand(cmd, settings) {
+  const next = JSON.parse(JSON.stringify(settings));
+  next.dateSettings ||= {};
+  const active = next.activeSlots || INITIAL_ACTIVE_SLOTS;
+  for (const date of rangeDates(cmd.from, cmd.to)) {
+    const ds = (next.dateSettings[date] ||= {});
+    const slotOf = (s) => {
+      ds.slots ||= {};
+      return (ds.slots[s] ||= { mode: "default" });
+    };
+    const setMode = (s, mode) => {
+      const x = slotOf(s);
+      x.mode = mode;
+      delete x.closed;
+    };
+    if (cmd.intent === "stop") {
+      if (cmd.slot === "all") { ds.closedAll = true; delete ds.openOverride; }
+      else setMode(cmd.slot, "closed");
+    } else if (cmd.intent === "reopen") {
+      const { dayClosed, weekdayClosed } = resolveDay(date, next);
+      delete ds.closedAll;
+      if (weekdayClosed) ds.openOverride = true;
+      if (cmd.slot === "all") {
+        for (const [s, x] of Object.entries(ds.slots || {})) {
+          if (x.mode === "closed" || x.closed) setMode(s, "default");
+        }
+      } else {
+        // 休園日に1つの時間だけ開けるときは、他の時間は閉めたままにする
+        if (dayClosed) for (const s of SLOTS) setMode(s, "closed");
+        setMode(cmd.slot, "open");
+      }
+    } else if (cmd.intent === "capacity") {
+      if (cmd.scope === "day") ds.dayCapacity = cmd.capacity;
+      else for (const s of cmd.scope === "each" ? SLOTS : [cmd.slot]) slotOf(s).capacity = cmd.capacity;
+    }
+    // 中身が無くなった設定は残さない（管理画面の「個別設定」に出ないように）
+    for (const [s, x] of Object.entries(ds.slots || {})) {
+      if ((!x.mode || x.mode === "default") && (x.capacity == null || x.capacity === "") && !x.closed) delete ds.slots[s];
+    }
+    if (ds.slots && !Object.keys(ds.slots).length) delete ds.slots;
+    if (!Object.keys(ds).length) delete next.dateSettings[date];
+  }
+  return next;
+}
+
+/* ---------- 返事の文章 ---------- */
+const periodText = (c) => (c.from === c.to ? label(c.from) : `${label(c.from)}〜${label(c.to)}（${rangeDates(c.from, c.to).length}日間）`);
+const inCommand = (r, c) => r.status === "active" && r.date >= c.from && r.date <= c.to && (!c.slot || c.slot === "all" || r.slot === c.slot);
+
+function actionText(c) {
+  if (c.intent === "stop") return c.slot === "all" ? "終日の受付を停止します。" : `${c.slot}の受付を停止します。`;
+  if (c.intent === "reopen") return c.slot === "all" ? "受付を再開します（時間ごとの停止も解除します）。" : `${c.slot}を営業にします。`;
+  if (c.scope === "day") return `1日の合計の定員を${c.capacity}人にします。`;
+  if (c.scope === "each") return `各時間の定員を${c.capacity}人にします。`;
+  return `${c.slot}の定員を${c.capacity}人にします。`;
+}
+
+function warnings(c, settings, reservations) {
+  const list = [];
+  const dates = rangeDates(c.from, c.to);
+  const booked = reservations.filter((r) => inCommand(r, c));
+  if (c.intent === "stop" && booked.length) {
+    const people = booked.reduce((s, r) => s + r.people, 0);
+    list.push(`※すでに予約が${booked.length}組（${people}人）あります。予約は残るので、必要ならお客様へ連絡してください。`);
+  }
+  if (c.intent === "reopen" && c.slot !== "all" && dates.some((d) => resolveDay(d, settings).dayClosed)) {
+    list.push("※休園の日は、この時間だけを営業にします。");
+  }
+  if (c.intent === "capacity") {
+    const next = applyCommand(c, settings);
+    const over = dates.some((d) => {
+      const day = reservations.filter((r) => r.status === "active" && r.date === d);
+      if (c.scope === "day") return day.reduce((s, r) => s + r.people, 0) > c.capacity;
+      return (c.scope === "each" ? SLOTS : [c.slot]).some((s) => day.filter((r) => r.slot === s).reduce((n, r) => n + r.people, 0) > c.capacity);
+    });
+    if (over) list.push("※すでにこの人数より多い予約がある日があります（予約は残ります）。");
+    const limit = c.scope !== "day" && dates.map((d) => resolveDay(d, next).dayCapacity).find((n) => n != null && n < c.capacity);
+    if (limit != null && limit !== false) list.push(`※1日の合計の上限が${limit}人の日があるため、その人数までしか予約できません。`);
+    if (c.scope === "slot" && dates.some((d) => slotStatus(d, c.slot, [], next).closed)) {
+      list.push("※この時間は今、受付していません。受け付けるには「営業にして」と送ってください。");
+    }
+  }
+  return list;
+}
+
+function statusText(c, settings, reservations) {
+  const dates = rangeDates(c.from, c.to);
+  const booked = (d, slot) => reservations.filter((r) => r.status === "active" && r.date === d && (!slot || r.slot === slot));
+  const sum = (list) => list.reduce((s, r) => s + r.people, 0);
+  if (dates.length === 1) {
+    const d = dates[0];
+    const lines = SLOTS.map((s) => ({ s, st: slotStatus(d, s, reservations, settings), list: booked(d, s) }))
+      .filter((x) => !x.st.closed || x.list.length)
+      .map((x) => `${x.s}　${x.list.length}組 ${sum(x.list)}人${x.st.closed ? "（停止中）" : `／定員${x.st.capacity}人（残り${x.st.remaining}人）`}`);
+    if (!lines.length) return `${label(d)}は休園です。`;
+    const dayCap = resolveDay(d, settings).dayCapacity;
+    return `${label(d)}の予約状況\n${lines.join("\n")}\n合計 ${booked(d).length}組 ${sum(booked(d))}人${dayCap != null ? `（1日の上限${dayCap}人）` : ""}`;
+  }
+  const lines = dates.filter((d) => booked(d).length).map((d) => `${label(d)}　${booked(d).length}組 ${sum(booked(d))}人`);
+  const all = reservations.filter((r) => inCommand(r, c));
+  return `${periodText(c)}の予約\n${lines.join("\n") || "予約はありません。"}\n合計 ${all.length}組 ${sum(all)}人`;
+}
+
+/* ---------- 会話の進行 ---------- */
+export function converse(text, state, { settings, reservations, today }) {
+  const t = text.normalize("NFKC").trim();
+  if (/^(いいえ|やめる?|やめて|キャンセル)[。!]?$/.test(t)) {
+    return { reply: state ? "やめました。何も変えていません。" : "分かりました。", state: null };
+  }
+  if (state?.stage === "confirm" && /^(はい|ok|おっけー?|お願い(します)?)[。!]?$/i.test(t)) {
+    const cmd = { ...state, slot: state.slot || "all" };
+    return { reply: `反映しました✅\n${periodText(cmd)}\n${actionText(cmd)}`, state: null, settings: applyCommand(cmd, settings) };
+  }
+
+  const p = parse(text, today);
+  if (p.intent === "help") return { reply: HELP, state: null };
+  const fresh = p.intent && (!state || p.intent !== state.intent || state.stage === "confirm" || p.from);
+  if (!fresh && !state) return { reply: `うまく読み取れませんでした。\n\n${HELP}`, state: null };
+  const c = fresh ? { ...p } : { ...state, ...p };
+  delete c.stage;
+  delete c.badTime;
+  const ask = (reply, buttons) => ({ reply, buttons: [...buttons, "やめる"], state: c });
+
+  if (!c.from) return ask(`いつですか？\n特定の日か、いつからいつまでかを送ってください。\n${DATE_EXAMPLE}`, ["今日", "明日", "今月全部", "来月全部"]);
+  if (rangeDates(c.from, c.to).length > MAX_DAYS) return ask("一度に変更できるのは3か月までです。期間を短くしてください。", []);
+  if (c.from > c.to) return ask("期間の始まりと終わりが逆のようです。もう一度送ってください。", []);
+  if (c.intent === "status") return { reply: statusText({ ...c, slot: "all" }, settings, reservations), state: null };
+
+  const active = settings.activeSlots || INITIAL_ACTIVE_SLOTS;
+  const slotButtons = SLOTS.filter((s) => active.includes(s));
+  if (p.badTime) return ask(`${p.badTime}の枠はありません。時間を選んでください。`, ["終日", ...slotButtons].slice(0, 12));
+  if (c.intent === "capacity") {
+    if (c.capacity == null) return ask("何人までにしますか？（例：30人）", ["10人", "20人", "30人"]);
+    if (c.capacity > 500) return ask("人数が大きすぎます。もう一度送ってください。", []);
+    if (c.slot && c.slot !== "all") c.scope = "slot";
+    else if (c.scope !== "day" && c.scope !== "each") {
+      return ask(`${c.capacity}人は、どれですか？\n・各時間：1つの時間ごとの定員\n・1日の合計：その日全体の定員\n・時間を指定`, ["各時間", "1日の合計", ...slotButtons].slice(0, 12));
+    }
+  } else if (!c.slot) {
+    return ask("時間はどうしますか？（終日、または時間を選んでください）", ["終日", ...slotButtons].slice(0, 12));
+  }
+
+  const notes = warnings(c, settings, reservations);
+  return {
+    reply: [periodText(c), actionText(c), ...notes, "よろしいですか？"].join("\n"),
+    buttons: ["はい", "いいえ"],
+    state: { ...c, stage: "confirm" },
+  };
+}

@@ -13,6 +13,7 @@ import {
   dayAvailability,
 } from "./lib/availability.js";
 import { receptionSheet, PHONE_MARK } from "./lib/reception.js";
+import { applyChanges } from "./lib/merge.js";
 import { normalizeEmail, isEmailFormat, suggestEmail, domainAcceptsMail } from "./lib/email.js";
 
 /* ============ Supabase ============ */
@@ -786,7 +787,7 @@ function CancelApp({ settings, refresh, goHome }) {
   );
 }
 /* ============ 管理者アプリ ============ */
-function AdminApp({ session, settings, saveSettings, goHome }) {
+function AdminApp({ session, settings, saveSettings, reloadSettings, goHome }) {
   const [pw, setPw] = useState("");
   const [pwErr, setPwErr] = useState("");
   const [signingIn, setSigningIn] = useState(false);
@@ -833,7 +834,7 @@ function AdminApp({ session, settings, saveSettings, goHome }) {
     <div className="page">
       <div className="admin-tabs">
         {[["dash", "予約状況"], ["checkin", "本日の受付"], ["settings", "設定"]].map(([k, l]) => (
-          <button type="button" key={k} className={"tab-btn" + (tab === k ? " on" : "")} onClick={() => setTab(k)}>{l}</button>
+          <button type="button" key={k} className={"tab-btn" + (tab === k ? " on" : "")} onClick={() => { setTab(k); reloadSettings(); refreshReservations(); }}>{l}</button>
         ))}
         <button type="button" className="tab-btn exit" onClick={goHome}>管理画面を出る</button>
       </div>
@@ -1593,8 +1594,15 @@ export default function App() {
   useEffect(() => { if (session) refresh(); }, [session]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const saveSettingsHandler = async (next) => {
-    setSettings(next);
-    const ok = await upsertSettings(next);
+    // 最新の設定を読み直してから、この画面で変えた所だけを重ねて保存する
+    const { data, error } = await supabase.from("settings").select("data").eq("id", "main").maybeSingle();
+    if (error) {
+      setLoadError("設定の保存に失敗しました。時間をおいて再度お試しください。");
+      return;
+    }
+    const merged = data ? applyChanges(settings, next, { ...DEFAULT_SETTINGS, ...data.data }) : next;
+    setSettings(merged);
+    const ok = await upsertSettings(merged);
     if (!ok) {
       setLoadError("設定の保存に失敗しました。時間をおいて再度お試しください。");
     }
@@ -1648,7 +1656,7 @@ export default function App() {
       ) : view === "cancel" ? (
         <CancelApp settings={settings} refresh={refresh} goHome={() => setView("home")} />
       ) : (
-        <AdminApp session={session} settings={settings} saveSettings={saveSettingsHandler} goHome={() => setView("home")} />
+        <AdminApp session={session} settings={settings} saveSettings={saveSettingsHandler} reloadSettings={refresh} goHome={() => setView("home")} />
       )}
 
       <footer className="footer" onClick={footerTap}>
