@@ -27,6 +27,9 @@ export async function POST(request) {
       answer = { reply: "うまくいきませんでした。何も変わっていない可能性があります。「予約状況」で確認してください。" };
     }
     await reply(token, event.replyToken, answer);
+    if (answer.settings) { // 設定が変わったときだけ、他の登録者に知らせる
+      await notifyOthers(db, token, event.source.userId, answer.reply).catch((e) => console.error("line notify failed", e));
+    }
   }
   return new Response("ok");
 }
@@ -87,6 +90,28 @@ async function loadReservations(db, today) {
     if (error) throw error;
     all.push(...data);
     if (data.length < 1000) return all;
+  }
+}
+
+/* 変更した本人以外の登録者へお知らせ（こちらから送るので、無料枠の通数に数えられる） */
+async function notifyOthers(db, token, userId, doneText) {
+  const { data, error } = await db.from("app_secrets").select("name").like("name", "line_user:%");
+  if (error) throw error;
+  const others = data.map((r) => r.name.slice("line_user:".length)).filter((id) => id !== userId);
+  if (!others.length) return;
+
+  const headers = { Authorization: `Bearer ${token}` };
+  const profile = await fetch(`https://api.line.me/v2/bot/profile/${userId}`, { headers });
+  const who = profile.ok ? `${(await profile.json()).displayName}さん` : "ほかの方";
+  const text = `📣 ${who}が予約の設定を変えました\n\n${doneText.split("\n").slice(1).join("\n")}`;
+
+  for (const to of others) {
+    const res = await fetch("https://api.line.me/v2/bot/message/push", {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ to, messages: [{ type: "text", text: text.slice(0, 4900) }] }),
+    });
+    if (!res.ok) console.error("line push failed", res.status, await res.text());
   }
 }
 
