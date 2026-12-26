@@ -194,22 +194,32 @@ function warnings(c, settings, reservations) {
   return list;
 }
 
+const CAT_NAMES = [["adult", "大人"], ["elem", "小学生"], ["senior", "シニア"], ["child", "幼児"]];
+const sumBy = (list, f) => list.reduce((s, r) => s + (f(r) || 0), 0);
+const catText = (list) => CAT_NAMES.map(([k, name]) => [name, sumBy(list, (r) => r.counts?.[k])])
+  .filter(([, n]) => n).map(([name, n]) => `${name}${n}`).join("・");
+const totalText = (list) => [
+  `${list.length}組 ${sumBy(list, (r) => r.people)}人`,
+  catText(list),
+  `合計金額 ${sumBy(list, (r) => r.total).toLocaleString("ja-JP")}円`,
+].filter(Boolean).join("\n");
+
 function statusText(c, settings, reservations) {
   const dates = rangeDates(c.from, c.to);
   const booked = (d, slot) => reservations.filter((r) => r.status === "active" && r.date === d && (!slot || r.slot === slot));
-  const sum = (list) => list.reduce((s, r) => s + r.people, 0);
   if (dates.length === 1) {
     const d = dates[0];
-    const lines = SLOTS.map((s) => ({ s, st: slotStatus(d, s, reservations, settings), list: booked(d, s) }))
+    const blocks = SLOTS.map((s) => ({ s, st: slotStatus(d, s, reservations, settings), list: booked(d, s) }))
       .filter((x) => !x.st.closed || x.list.length)
-      .map((x) => `${x.s}　${x.list.length}組 ${sum(x.list)}人${x.st.closed ? "（停止中）" : `／定員${x.st.capacity}人（残り${x.st.remaining}人）`}`);
-    if (!lines.length) return `${label(d)}は休園です。`;
-    const dayCap = resolveDay(d, settings).dayCapacity;
-    return `${label(d)}の予約状況\n${lines.join("\n")}\n合計 ${booked(d).length}組 ${sum(booked(d))}人${dayCap != null ? `（1日の上限${dayCap}人）` : ""}`;
+      .map((x) => `■${x.s}　${x.list.length}組 ${sumBy(x.list, (r) => r.people)}人${x.st.closed ? "（停止中）" : `（残り${x.st.remaining}人）`}`
+        + (x.list.length ? `\n　${catText(x.list)}` : ""));
+    if (!blocks.length) return `${label(d)}は休園です。`;
+    return `${label(d)}の予約状況\n\n${blocks.join("\n")}\n\n【1日の合計】\n${totalText(booked(d))}`;
   }
-  const lines = dates.filter((d) => booked(d).length).map((d) => `${label(d)}　${booked(d).length}組 ${sum(booked(d))}人`);
+  const lines = dates.filter((d) => booked(d).length)
+    .map((d) => `${label(d)}　${booked(d).length}組 ${sumBy(booked(d), (r) => r.people)}人　${sumBy(booked(d), (r) => r.total).toLocaleString("ja-JP")}円`);
   const all = reservations.filter((r) => inCommand(r, c));
-  return `${periodText(c)}の予約\n${lines.join("\n") || "予約はありません。"}\n合計 ${all.length}組 ${sum(all)}人`;
+  return `${periodText(c)}の予約\n\n${lines.join("\n") || "予約はありません。"}\n\n【期間の合計】\n${totalText(all)}`;
 }
 
 /* ---------- 会話の進行 ---------- */

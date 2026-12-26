@@ -82,7 +82,7 @@ async function loadSettings(db) {
 async function loadReservations(db, today) {
   const all = [];
   for (let from = 0; ; from += 1000) {
-    const { data, error } = await db.from("reservations").select("date, slot, people, status")
+    const { data, error } = await db.from("reservations").select("date, slot, people, status, counts, total")
       .eq("status", "active").gte("date", today).order("date").order("id").range(from, from + 999);
     if (error) throw error;
     all.push(...data);
