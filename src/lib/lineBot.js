@@ -1,5 +1,5 @@
 /* LINE予約係：話しかけられた言葉を読み取り、足りない点は聞き返し、確認してから営業設定を変える */
-import { SLOTS, INITIAL_ACTIVE_SLOTS, resolveDay, slotStatus, publicDayStatus } from "./availability.js";
+import { SLOTS, ALL_SLOTS, STAFF_SLOTS, INITIAL_ACTIVE_SLOTS, resolveDay, slotStatus, publicDayStatus } from "./availability.js";
 import { PRICES } from "./prices.js";
 import { PHONE_MARK } from "./reception.js";
 
@@ -108,7 +108,7 @@ export function parse(text, today) {
     let h = Number(time[1]);
     if (h >= 1 && h <= 8) h += 12; // 「1時」は13時
     const slot = `${h}:${time[2] || (time[3] ? "30" : "00")}`;
-    if (SLOTS.includes(slot)) p.slot = slot;
+    if (ALL_SLOTS.includes(slot)) p.slot = slot;
     else p.badTime = slot;
   }
   if (!p.slot && !p.scope && /全体|全部/.test(t)) p.slot = "all";
@@ -144,12 +144,12 @@ export function applyCommand(cmd, settings) {
         }
       } else {
         // 休園日に1つの時間だけ開けるときは、他の時間は閉めたままにする
-        if (dayClosed) for (const s of SLOTS) setMode(s, "closed");
+        if (dayClosed) for (const s of ALL_SLOTS) setMode(s, "closed");
         setMode(cmd.slot, "open");
       }
     } else if (cmd.intent === "capacity") {
       if (cmd.scope === "day") ds.dayCapacity = cmd.capacity;
-      else for (const s of cmd.scope === "each" ? SLOTS : [cmd.slot]) slotOf(s).capacity = cmd.capacity;
+      else for (const s of cmd.scope === "each" ? ALL_SLOTS : [cmd.slot]) slotOf(s).capacity = cmd.capacity;
     }
     // 中身が無くなった設定は残さない（管理画面の「個別設定」に出ないように）
     for (const [s, x] of Object.entries(ds.slots || {})) {
@@ -189,7 +189,7 @@ function warnings(c, settings, reservations) {
     const over = dates.some((d) => {
       const day = reservations.filter((r) => r.status === "active" && r.date === d);
       if (c.scope === "day") return day.reduce((s, r) => s + r.people, 0) > c.capacity;
-      return (c.scope === "each" ? SLOTS : [c.slot]).some((s) => day.filter((r) => r.slot === s).reduce((n, r) => n + r.people, 0) > c.capacity);
+      return (c.scope === "each" ? ALL_SLOTS : [c.slot]).some((s) => day.filter((r) => r.slot === s).reduce((n, r) => n + r.people, 0) > c.capacity);
     });
     if (over) list.push("※すでにこの人数より多い予約がある日があります（予約は残ります）。");
     const limit = c.scope !== "day" && dates.map((d) => resolveDay(d, next).dayCapacity).find((n) => n != null && n < c.capacity);
@@ -216,8 +216,8 @@ function statusText(c, settings, reservations) {
   const booked = (d, slot) => reservations.filter((r) => r.status === "active" && r.date === d && (!slot || r.slot === slot));
   if (dates.length === 1) {
     const d = dates[0];
-    const blocks = SLOTS.map((s) => ({ s, st: slotStatus(d, s, reservations, settings), list: booked(d, s) }))
-      .filter((x) => !x.st.closed || x.list.length)
+    const blocks = ALL_SLOTS.map((s) => ({ s, st: slotStatus(d, s, reservations, settings), list: booked(d, s) }))
+      .filter((x) => (!x.st.closed && !STAFF_SLOTS.includes(x.s)) || x.list.length)
       .map((x) => `■${x.s}　${x.list.length}組 ${sumBy(x.list, (r) => r.people)}人${x.st.closed ? "（停止中）" : `（残り${x.st.remaining}人）`}`
         + (x.list.length ? `\n　${catText(x.list)}` : ""));
     if (!blocks.length) return `${label(d)}は休園です。`;
@@ -266,7 +266,7 @@ function readBooking(text, today, expect) {
     let h = Number(time[1]);
     if (h >= 1 && h <= 8) h += 12;
     const slot = `${h}:${time[2] || (time[3] ? "30" : "00")}`;
-    if (SLOTS.includes(slot)) got.slot = slot;
+    if (ALL_SLOTS.includes(slot)) got.slot = slot;
     else got.badTime = slot;
     t = t.replace(time[0], " ");
   }
@@ -334,7 +334,7 @@ function phoneFlow(text, state, { settings, reservations, today }) {
   }
 
   if (!b.date) return ask("date", `${note}電話予約を登録します。いつですか？（例：1/10、明日）`, ["今日", "明日"]);
-  const open = SLOTS.filter((s) => !slotStatus(b.date, s, reservations, settings).closed);
+  const open = ALL_SLOTS.filter((s) => !slotStatus(b.date, s, reservations, settings).closed);
   if (!open.length) {
     delete b.date;
     delete b.slot;

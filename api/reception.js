@@ -1,6 +1,6 @@
 import path from "node:path";
 import { createClient } from "@supabase/supabase-js";
-import { SLOTS, DEFAULT_SETTINGS, slotStatus } from "../src/lib/availability.js";
+import { DEFAULT_SETTINGS, sheetSlots } from "../src/lib/availability.js";
 import { receptionPdf } from "../src/lib/receptionPdf.js";
 import { checkSheetQuery } from "./_sheetLink.js";
 
@@ -28,7 +28,7 @@ export async function GET(request) {
   }
   const settings = { ...DEFAULT_SETTINGS, ...(settingsRes.data?.data || {}) };
   const reservations = listRes.data;
-  const slots = SLOTS.filter((s) => !slotStatus(date, s, reservations, settings).closed || reservations.some((r) => r.slot === s));
+  const slots = sheetSlots(date, reservations, settings);
   const [y, m, d] = date.split("-").map(Number);
   const title = `やんばるいちご園 受付表　${m}月${d}日（${"日月火水木金土"[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]}）`;
 

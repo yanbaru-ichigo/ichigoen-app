@@ -1,6 +1,8 @@
 /* 空き状況・定員判定ロジック（フロント／サーバーAPIの両方から使う共通モジュール） */
 
 export const SLOTS = ["10:00", "11:00", "12:00", "13:00", "13:30", "14:00", "15:00", "16:00", "17:00", "18:00", "19:00", "20:00"];
+export const STAFF_SLOTS = ["9:00", "9:30"]; // 電話予約だけの時間（お客様の予約画面には出さない）
+export const ALL_SLOTS = [...STAFF_SLOTS, ...SLOTS]; // 時間の順。並べ替えにもこの順を使う
 export const INITIAL_ACTIVE_SLOTS = ["10:00", "11:00", "12:00", "13:30", "14:00"];
 export const FEW_LEFT_THRESHOLD = 5;
 
@@ -40,7 +42,7 @@ export function slotStatus(dateIso, slot, reservations, settings) {
   const { ds, dayClosed, dayCapacity, slotDefault } = resolveDay(dateIso, settings);
   const slotSetting = ds?.slots?.[slot];
   const mode = slotSetting?.mode || (slotSetting?.closed ? "closed" : "default");
-  const defaultOpen = !settings.activeSlots || settings.activeSlots.includes(slot);
+  const defaultOpen = STAFF_SLOTS.includes(slot) || !settings.activeSlots || settings.activeSlots.includes(slot);
   const slotClosed = mode === "closed" || (mode === "default" && !defaultOpen);
   const closed = dayClosed || slotClosed;
   const capacity = numOr(slotSetting?.capacity, slotDefault);
@@ -50,6 +52,13 @@ export function slotStatus(dateIso, slot, reservations, settings) {
   let remaining = Math.max(0, capacity - booked);
   if (dayCapacity != null) remaining = Math.min(remaining, Math.max(0, dayCapacity - dayBooked));
   return { closed, capacity, booked, remaining, dayCapacity, dayBooked };
+}
+
+/* 受付表に載せる時間。電話予約だけの時間は、予約があるときだけ載せる */
+export function sheetSlots(dateIso, reservations, settings) {
+  return ALL_SLOTS.filter((slot) =>
+    (!STAFF_SLOTS.includes(slot) && !slotStatus(dateIso, slot, reservations, settings).closed)
+    || reservations.some((r) => r.status === "active" && r.date === dateIso && r.slot === slot));
 }
 
 export function dayAvailability(dateIso, reservations, settings) {

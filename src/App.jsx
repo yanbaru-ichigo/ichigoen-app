@@ -4,6 +4,8 @@ import * as XLSX from "xlsx";
 import XLSXStyle from "xlsx-js-style";
 import {
   SLOTS,
+  ALL_SLOTS,
+  sheetSlots,
   INITIAL_ACTIVE_SLOTS,
   DEFAULT_SETTINGS,
   numOr,
@@ -879,7 +881,7 @@ function PhoneBookingForm({ reservations, refresh, settings }) {
   const people = calcPeople(counts);
   const total = calcTotal(counts);
   const slots = date
-    ? SLOTS.map((s) => ({ s, st: slotStatus(date, s, reservations, settings) })).filter((x) => !x.st.closed)
+    ? ALL_SLOTS.map((s) => ({ s, st: slotStatus(date, s, reservations, settings) })).filter((x) => !x.st.closed)
     : [];
   const st = slots.find((x) => x.s === slot)?.st;
   const over = !!st && people > st.remaining;
@@ -1043,7 +1045,7 @@ function AdminDash({ reservations, refresh, settings }) {
 
   const exportExcel = () => {
     const rows = monthRes
-      .sort((a, b) => (a.date + a.slot).localeCompare(b.date + b.slot))
+      .sort((a, b) => a.date.localeCompare(b.date) || ALL_SLOTS.indexOf(a.slot) - ALL_SLOTS.indexOf(b.slot))
       .map((r) => ({
         "予約番号": r.id, "予約日": r.date, "時間": r.slot,
         "状態": r.status === "active" ? "予約中" : "キャンセル",
@@ -1066,8 +1068,7 @@ function AdminDash({ reservations, refresh, settings }) {
 
   const exportReception = () => {
     const day = reservations.filter((r) => r.date === selDate);
-    const slots = SLOTS.filter((x) =>
-      !slotStatus(selDate, x, reservations, settings).closed || day.some((r) => r.slot === x && r.status === "active"));
+    const slots = sheetSlots(selDate, reservations, settings);
     const ws = receptionSheet(XLSXStyle, `${FARM.name} 受付表　${jpDate(selDate)}`, slots, day);
     const wb = XLSXStyle.utils.book_new();
     XLSXStyle.utils.book_append_sheet(wb, ws, "受付表");
@@ -1115,7 +1116,7 @@ function AdminDash({ reservations, refresh, settings }) {
         <div className="card">
           <h2 className="sec-title">{jpDate(selDate)}｜時間帯別</h2>
           <button type="button" className="btn green wide" onClick={exportReception}>この日の受付表をExcel出力（.xlsx）</button>
-          {SLOTS.map((s) => {
+          {ALL_SLOTS.map((s) => {
             const list = reservations.filter((r) => r.date === selDate && r.slot === s);
             const act = list.filter((r) => r.status === "active");
             if (list.length === 0) return null;
@@ -1220,7 +1221,7 @@ function AdminCheckin({ reservations, refresh }) {
   const [date, setDate] = useState(todayStr());
   const [busyId, setBusyId] = useState("");
   const list = reservations.filter((r) => r.date === date && r.status === "active")
-    .sort((a, b) => a.slot.localeCompare(b.slot));
+    .sort((a, b) => ALL_SLOTS.indexOf(a.slot) - ALL_SLOTS.indexOf(b.slot));
 
   const toggle = async (id, currentCheckedIn) => {
     setBusyId(id);
