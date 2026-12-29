@@ -50,7 +50,7 @@ export function receptionPdf({ fontPath, title, slots, reservations }) {
   };
   const row = (values, h = 23) => {
     room(h);
-    values.forEach((v, c) => box(c, c, h, v, { align: LEFT_COLS.includes(c) ? "left" : "center", size: c === 1 ? 8 : 9 }));
+    values.forEach((v, c) => box(c, c, h, v, { align: LEFT_COLS.includes(c) ? "left" : "center" }));
     y += h;
   };
 

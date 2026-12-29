@@ -4,14 +4,14 @@ export const PHONE_MARK = "【電話予約】"; // 管理画面から登録し�
 const CATS = ["adult", "elem", "senior", "child"];
 /* 列の並び。PDF（receptionPdf.js）もここを使う */
 export const HEAD = ["来園", "支払\n方法", "Web\n予約", "電話\n予約", "飛び\n込み", "予約No", "お名前", "電話\n下4桁", "人数", "大人", "小学生", "シニア", "幼児", "料金", "備考"];
-export const WIDTHS = [4, 8.5, 4.5, 4.5, 4.5, 11, 12.5, 5.5, 4.5, 4.5, 5.5, 5.5, 4.5, 6.5, 8.5];
+export const WIDTHS = [4, 6, 4.5, 4.5, 4.5, 11, 12, 5.5, 4.5, 4.5, 5.5, 5, 4.5, 6.5, 12];
 export const LEFT_COLS = [HEAD.indexOf("お名前"), HEAD.indexOf("備考")]; // 左寄せの列
 const PRICE_COL = HEAD.indexOf("料金");
 const LAST = HEAD.length - 1;
 export const BLANK_ROWS = 3; // 時間帯ごとの手書き用の空欄行
 /* 最終集計の見出しと、それぞれが使う列の範囲 */
 export const SUMMARY = [["組数", 0, 2], ["大人", 3, 4], ["小学生", 5, 5], ["シニア", 6, 6], ["幼児", 7, 8], ["合計人数", 9, 11], ["売上", 12, 14]];
-const PAYMENT = "現・カード"; // 受付で○を付ける
+const PAYMENT = "現・C"; // 受付で○を付ける（C＝カード）
 
 /* 電話番号は下4桁だけ載せる */
 export const phoneTail = (phone) => String(phone ?? "").normalize("NFKC").replace(/\D/g, "").slice(-4);
@@ -52,8 +52,7 @@ export function receptionSheet(XLSX, title, slots, reservations) {
   const blanks = () => Array(LAST).fill("");
   const merge = (r, from, to) => { if (to > from) merges.push({ s: { r, c: from }, e: { r, c: to } }); };
   const full = (text, style, hpt) => merge(add([text, ...blanks()], () => style, hpt), 0, LAST);
-  const small = { ...cell, font: { sz: 9 } };
-  const body = (c) => (LEFT_COLS.includes(c) ? left : c === 1 ? small : cell);
+  const body = (c) => (LEFT_COLS.includes(c) ? left : cell);
 
   full(title, { font: { bold: true, sz: 14 } }, 24);
   add(HEAD, () => head, 32);
