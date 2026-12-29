@@ -6,6 +6,7 @@ import {
   SLOTS,
   ALL_SLOTS,
   sheetSlots,
+  dayFrame,
   INITIAL_ACTIVE_SLOTS,
   DEFAULT_SETTINGS,
   numOr,
@@ -206,6 +207,18 @@ function fmtDate(d) {
 function todayStr() {
   return fmtDate(new Date());
 }
+/* 予約人数とその日の枠。枠を超えた日は赤く表示 */
+function PeopleOfFrame({ people, frame }) {
+  if (frame == null) return <>{people}名<span className="muted">／停止</span></>;
+  return <span className={people > frame ? "over" : ""}>{people}<span className="muted">／{frame}名</span></span>;
+}
+
+/* 一覧用の短い日付（例：2/6（土）） */
+function mdDate(iso) {
+  const [y, m, d] = iso.split("-").map(Number);
+  return `${m}/${d}（${WEEKDAYS[new Date(y, m - 1, d).getDay()]}）`;
+}
+
 function jpDate(iso) {
   if (!iso) return "";
   const [y, m, d] = iso.split("-").map(Number);
@@ -1098,18 +1111,20 @@ function AdminDash({ reservations, refresh, settings }) {
         {dates.length === 0 ? (
           <p className="muted">この月の予約はまだありません。</p>
         ) : (
-          <table className="list-table">
-            <thead><tr><th>日付</th><th>件数</th><th>人数</th><th>売上</th></tr></thead>
+          <table className="list-table day-table">
+            <thead><tr><th>日付</th><th>件数</th><th>人数／枠</th><th>売上</th></tr></thead>
             <tbody>
               {dates.map((d) => (
                 <tr key={d} className={"clickable" + (selDate === d ? " sel" : "")} onClick={() => setSelDate(selDate === d ? "" : d)}>
-                  <td>{jpDate(d)}</td><td>{byDate[d].count}件</td><td>{byDate[d].people}名</td><td>{yen(byDate[d].sales)}</td>
+                  <td>{mdDate(d)}</td><td>{byDate[d].count}件</td>
+                  <td><PeopleOfFrame people={byDate[d].people} frame={dayFrame(d, settings)} /></td>
+                  <td>{yen(byDate[d].sales)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         )}
-        <p className="muted small">日付をタップすると時間帯別の内訳が表示されます。</p>
+        <p className="muted small">日付をタップすると時間帯別の内訳が表示されます。「枠」はその日に受け付けられる人数です（9時台は含みません）。</p>
       </div>
 
       {selDate && (

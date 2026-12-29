@@ -154,6 +154,8 @@
 .list-table td { padding: 9px 6px; border-bottom: 1px dashed var(--line); }
 .list-table tr.clickable { cursor: pointer; }
 .list-table tr.clickable:hover, .list-table tr.sel { background: var(--soft); }
+.day-table th, .day-table td { white-space: nowrap; padding-left: 4px; padding-right: 4px; }
+.day-table .over, .day-table .over .muted { color: var(--berry); font-weight: 700; }
 .price-td { text-align: right; font-weight: 700; }
 
 .slot-block { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; }
