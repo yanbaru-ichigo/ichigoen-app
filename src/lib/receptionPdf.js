@@ -1,6 +1,6 @@
 /* 受付表PDF（A4縦）。LINEと毎朝のメールで使う。並びは管理画面のExcel（reception.js）と共通 */
 import PDFDocument from "pdfkit";
-import { HEAD, WIDTHS, LEFT_COLS, SUMMARY, BLANK_ROWS, reservationRow, blankRow } from "./reception.js";
+import { HEAD, WIDTHS, LEFT_COLS, SUMMARY, BLANK_ROWS, reservationRow, blankRow, bookedSummary } from "./reception.js";
 
 const MARGIN = 20;
 const GRAY = "#E7E6E6";
@@ -68,13 +68,20 @@ export function receptionPdf({ fontPath, title, slots, reservations }) {
     for (let i = 0; i < BLANK_ROWS; i++) row(blankRow());
   }
 
-  if (y + 90 > bottom) { doc.addPage(); y = MARGIN; }
-  y += 10;
-  doc.fontSize(12).fillColor("#000000").text("最終集計", MARGIN, y, { lineBreak: false });
-  y += 20;
-  SUMMARY.forEach(([name, from, to]) => box(from, to, 18, name, { fill: GRAY }));
-  y += 18;
-  SUMMARY.forEach(([, from, to]) => box(from, to, 36, ""));
+  // 2つの集計は、同じページにまとめる
+  if (y + 160 > bottom) { doc.addPage(); y = MARGIN; }
+  const summary = (title, values, h) => {
+    doc.fontSize(12).fillColor("#000000").text(title, MARGIN, y, { lineBreak: false });
+    y += 18;
+    SUMMARY.forEach(([name, from, to]) => box(from, to, 18, name, { fill: GRAY }));
+    y += 18;
+    SUMMARY.forEach(([, from, to], i) => box(from, to, h, values[i]?.toLocaleString("ja-JP") ?? "", { size: 11 }));
+    y += h;
+  };
+  y += 8;
+  summary("予約時点の集計", bookedSummary(reservations), 22);
+  y += 8;
+  summary("最終集計", [], 32);
 
   doc.end();
   return done;

@@ -27,6 +27,13 @@ export function reservationRow(r) {
 }
 export const blankRow = () => HEAD.map((_, c) => (c === 0 ? "□" : c === 1 ? PAYMENT : ""));
 
+/* 予約時点の集計（出力したときに入っている予約の合計）。並びは SUMMARY と同じ */
+export function bookedSummary(reservations) {
+  const list = reservations.filter((r) => r.status === "active");
+  const sum = (f) => list.reduce((n, r) => n + (f(r) || 0), 0);
+  return [list.length, ...CATS.map((k) => sum((r) => r.counts?.[k])), sum((r) => r.people), sum((r) => r.total)];
+}
+
 export function receptionSheet(XLSX, title, slots, reservations) {
   const rows = [], merges = [], heights = [], styles = [];
   const thin = { style: "thin", color: { rgb: "000000" } };
@@ -60,19 +67,24 @@ export function receptionSheet(XLSX, title, slots, reservations) {
   }
 
   add(HEAD.map(() => ""), () => null, 12);
-  full("最終集計", { font: { bold: true, sz: 12 } }, 20);
-  for (const [isHead, style, hpt] of [[true, head, 20], [false, cell, 36]]) {
-    const line = HEAD.map(() => "");
-    if (isHead) SUMMARY.forEach(([label, from]) => { line[from] = label; });
-    const r = add(line, () => style, hpt);
-    SUMMARY.forEach(([, from, to]) => merge(r, from, to));
-  }
+  const summary = (title, values, height) => {
+    full(title, { font: { bold: true, sz: 12 } }, 20);
+    for (const [labels, style, hpt] of [[SUMMARY.map((x) => x[0]), head, 20], [values, cell, height]]) {
+      const line = HEAD.map(() => "");
+      SUMMARY.forEach(([, from], i) => { line[from] = labels[i] ?? ""; });
+      const r = add(line, () => style, hpt);
+      SUMMARY.forEach(([, from, to]) => merge(r, from, to));
+    }
+  };
+  summary("予約時点の集計", bookedSummary(reservations), 24);
+  add(HEAD.map(() => ""), () => null, 8);
+  summary("最終集計", [], 36);
 
   const ws = XLSX.utils.aoa_to_sheet(rows);
   rows.forEach((values, r) => values.forEach((_, c) => {
     const style = styles[r](c);
     if (style) ws[XLSX.utils.encode_cell({ r, c })].s = style;
-    if (c === PRICE_COL && typeof values[c] === "number") ws[XLSX.utils.encode_cell({ r, c })].z = "#,##0";
+    if ((c === PRICE_COL || (c === SUMMARY[SUMMARY.length - 1][1] && values[c] >= 1000)) && typeof values[c] === "number") ws[XLSX.utils.encode_cell({ r, c })].z = "#,##0";
   }));
   ws["!cols"] = WIDTHS.map((wch) => ({ wch }));
   ws["!rows"] = heights;
