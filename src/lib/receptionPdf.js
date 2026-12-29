@@ -1,12 +1,7 @@
-/* LINEから開く受付表PDF（A4縦）。並びは管理画面のExcel（reception.js）と同じ。電話番号は載せない */
+/* 受付表PDF（A4縦）。LINEと毎朝のメールで使う。並びは管理画面のExcel（reception.js）と共通 */
 import PDFDocument from "pdfkit";
-import { PHONE_MARK } from "./reception.js";
+import { HEAD, WIDTHS, LEFT_COLS, SUMMARY, BLANK_ROWS, reservationRow, blankRow } from "./reception.js";
 
-const HEAD = ["来園", "支払", "Web\n予約", "電話\n予約", "飛び\n込み", "お名前", "人数", "大人", "小学生", "シニア", "幼児", "料金", "備考"];
-const WIDTHS = [4.5, 4.5, 5, 5, 5, 16, 5, 5, 6, 6, 5, 7, 14];
-const SUMMARY = [["組数", 0, 2], ["大人", 3, 4], ["小学生", 5, 5], ["シニア", 6, 7], ["幼児", 8, 9], ["合計人数", 10, 11], ["売上", 12, 12]];
-const CATS = ["adult", "elem", "senior", "child"];
-const BLANK_ROWS = 3;
 const MARGIN = 20;
 const GRAY = "#E7E6E6";
 
@@ -55,7 +50,7 @@ export function receptionPdf({ fontPath, title, slots, reservations }) {
   };
   const row = (values, h = 23) => {
     room(h);
-    values.forEach((v, c) => box(c, c, h, v, { align: c === 5 || c === 12 ? "left" : "center" }));
+    values.forEach((v, c) => box(c, c, h, v, { align: LEFT_COLS.includes(c) ? "left" : "center", size: c === 1 ? 8 : 9 }));
     y += h;
   };
 
@@ -64,21 +59,13 @@ export function receptionPdf({ fontPath, title, slots, reservations }) {
   header();
   for (const slot of slots) {
     room(19 + 23); // 時間帯の見出しだけがページの最後に残らないようにする
-    box(0, 12, 19, `${slot}〜`, { fill: GRAY, align: "left", size: 10 });
+    box(0, HEAD.length - 1, 19, `${slot}〜`, { fill: GRAY, align: "left", size: 10 });
     y += 19;
     reservations
       .filter((r) => r.status === "active" && r.slot === slot)
       .sort((a, b) => a.name.localeCompare(b.name, "ja"))
-      .forEach((r) => {
-        const note = r.note || "";
-        const phone = note.startsWith(PHONE_MARK);
-        row([
-          r.checked_in ? "✓" : "□", "□", phone ? "" : "○", phone ? "○" : "", "", `${r.name} 様`, r.people,
-          ...CATS.map((k) => r.counts?.[k] || 0), (r.total || 0).toLocaleString("ja-JP"),
-          phone ? note.slice(PHONE_MARK.length).trim() : note,
-        ]);
-      });
-    for (let i = 0; i < BLANK_ROWS; i++) row(["□", "□", ...Array(11).fill("")]);
+      .forEach((r) => row(reservationRow(r).map((v, c) => (HEAD[c] === "料金" ? v.toLocaleString("ja-JP") : v))));
+    for (let i = 0; i < BLANK_ROWS; i++) row(blankRow());
   }
 
   if (y + 90 > bottom) { doc.addPage(); y = MARGIN; }
