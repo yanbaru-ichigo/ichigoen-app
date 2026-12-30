@@ -61,9 +61,12 @@ export function sheetSlots(dateIso, reservations, settings) {
     || reservations.some((r) => r.status === "active" && r.date === dateIso && r.slot === slot));
 }
 
-/* その日の枠（ネット予約の時間で受け付けられる人数の合計）。受付していない日は null */
-export function dayFrame(dateIso, settings) {
-  const open = SLOTS.map((slot) => slotStatus(dateIso, slot, [], settings)).filter((st) => !st.closed);
+/* その日の枠（受け付けられる人数の合計）。受付していない日は null。
+   電話予約だけの時間（9時台）は、予約がある分だけ足す */
+export function dayFrame(dateIso, reservations, settings) {
+  const staff = STAFF_SLOTS.filter((slot) =>
+    reservations.some((r) => r.status === "active" && r.date === dateIso && r.slot === slot));
+  const open = [...staff, ...SLOTS].map((slot) => slotStatus(dateIso, slot, [], settings)).filter((st) => !st.closed);
   if (!open.length) return null;
   const total = open.reduce((n, st) => n + st.capacity, 0);
   const { dayCapacity } = resolveDay(dateIso, settings);

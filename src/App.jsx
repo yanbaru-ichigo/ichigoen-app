@@ -832,11 +832,14 @@ function AdminApp({ session, settings, saveSettings, reloadSettings, goHome }) {
     if (session) refreshReservations();
   }, [session]);
 
-  const doLogin = async () => {
-    if (!pw || signingIn) return;
+  const doLogin = async (e) => {
+    e.preventDefault();
+    // 自動入力は画面の状態に反映されないことがあるので、入力欄の値を直接読む
+    const password = e.currentTarget.elements.password.value;
+    if (!password || signingIn) return;
     setSigningIn(true);
     setPwErr("");
-    const { error } = await supabase.auth.signInWithPassword({ email: ADMIN_EMAIL, password: pw });
+    const { error } = await supabase.auth.signInWithPassword({ email: ADMIN_EMAIL, password });
     if (error) setPwErr("パスワードが違います");
     setSigningIn(false);
   };
@@ -847,14 +850,19 @@ function AdminApp({ session, settings, saveSettings, reloadSettings, goHome }) {
         <div className="card center-card">
           <h2 className="sec-title">管理者ログイン</h2>
           {pwErr && <div className="alert">{pwErr}</div>}
-          <label className="fld">パスワード
-            <input type="password" value={pw} onChange={(e) => setPw(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") doLogin(); }} />
-          </label>
-          <div className="btn-row">
-            <button type="button" className="btn ghost" onClick={goHome}>戻る</button>
-            <button type="button" className="btn primary" disabled={signingIn} onClick={doLogin}>ログイン</button>
-          </div>
+          {/* formとユーザー名があると、スマホやパソコンがパスワードを保存・自動入力できる */}
+          <form onSubmit={doLogin}>
+            <label className="fld">ユーザー名
+              <input type="text" name="username" autoComplete="username" value={ADMIN_EMAIL} readOnly />
+            </label>
+            <label className="fld">パスワード
+              <input type="password" name="password" autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} />
+            </label>
+            <div className="btn-row">
+              <button type="button" className="btn ghost" onClick={goHome}>戻る</button>
+              <button type="submit" className="btn primary" disabled={signingIn}>ログイン</button>
+            </div>
+          </form>
         </div>
       </div>
     );
@@ -1117,14 +1125,14 @@ function AdminDash({ reservations, refresh, settings }) {
               {dates.map((d) => (
                 <tr key={d} className={"clickable" + (selDate === d ? " sel" : "")} onClick={() => setSelDate(selDate === d ? "" : d)}>
                   <td>{mdDate(d)}</td><td>{byDate[d].count}件</td>
-                  <td><PeopleOfFrame people={byDate[d].people} frame={dayFrame(d, settings)} /></td>
+                  <td><PeopleOfFrame people={byDate[d].people} frame={dayFrame(d, reservations, settings)} /></td>
                   <td>{yen(byDate[d].sales)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         )}
-        <p className="muted small">日付をタップすると時間帯別の内訳が表示されます。「枠」はその日に受け付けられる人数です（9時台は含みません）。</p>
+        <p className="muted small">日付をタップすると時間帯別の内訳が表示されます。「枠」はその日に受け付けられる人数です（9時台は、予約がある時間の分だけ足します）。</p>
       </div>
 
       {selDate && (
