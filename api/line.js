@@ -3,6 +3,7 @@ import { createClient } from "@supabase/supabase-js";
 import { DEFAULT_SETTINGS } from "../src/lib/availability.js";
 import { converse, bookingRow, bookingSummary, isDayFull, applyCommand } from "../src/lib/lineBot.js";
 import { GAS_URL } from "../src/lib/prices.js";
+import { ACTUAL_WORD } from "../src/lib/actuals.js";
 import { compareText, seasonOf, seasonStart, COMPARE_BUTTONS } from "../src/lib/compare.js";
 import { sheetQuery } from "./_sheetLink.js";
 
@@ -75,25 +76,35 @@ async function respond(db, userId, text) {
   const saved = JSON.parse((await getNote(db, `line_state:${userId}`)) || "null");
   const state = saved && Date.now() - saved.at < STATE_LIFETIME ? saved.state : null;
 
-  const result = converse(text, state, { settings: await loadSettings(db), reservations: await loadReservations(db, today), today });
+  // 実績の入力では、過去の日の予約と、登録済みの実績も読む
+  const actual = ACTUAL_WORD.test(text) || state?.intent === "actual";
+  const result = converse(text, state, {
+    settings: await loadSettings(db),
+    reservations: await loadReservations(db, actual ? seasonStart(seasonOf(today)) : today),
+    past: actual ? await loadPast(db) : [],
+    today,
+  });
   if (result.settings) await saveSettings(db, result.settings);
   // 会話の続きを先に保存する（「はい」を2回押しても二重に登録しないように）
   await setNote(db, `line_state:${userId}`, result.state ? JSON.stringify({ at: Date.now(), state: result.state }) : null);
   if (result.compare) return { reply: await compare(db, result.compare, today), buttons: COMPARE_BUTTONS };
+  if (result.actual) {
+    const { error } = await db.from("past_days").upsert(result.actual);
+    if (error) throw error;
+  }
   return result.book ? book(db, result.book, today) : result;
 }
 
 /* 去年との比較。読むだけで何も変えない */
 async function compare(db, text, today) {
-  const [past, reservations] = await Promise.all([
-    db.from("past_days").select("date, people, sales").limit(1000),
-    loadReservations(db, seasonStart(seasonOf(today) - 1)),
-  ]);
-  if (past.error) {
-    console.error("past_days read failed", past.error);
-    return "去年のデータを読めませんでした。データの登録がまだかもしれません。";
-  }
-  return compareText(text, { past: past.data, reservations, today });
+  const [past, reservations] = await Promise.all([loadPast(db), loadReservations(db, seasonStart(seasonOf(today) - 1))]);
+  return compareText(text, { past, reservations, today });
+}
+
+async function loadPast(db) {
+  const { data, error } = await db.from("past_days").select("date, people, sales").order("date", { ascending: false }).limit(1000);
+  if (error) throw error;
+  return data;
 }
 
 async function saveSettings(db, settings) {

@@ -3,6 +3,7 @@ import { SLOTS, ALL_SLOTS, STAFF_SLOTS, INITIAL_ACTIVE_SLOTS, resolveDay, slotSt
 import { PRICES } from "./prices.js";
 import { PHONE_MARK } from "./reception.js";
 import { COMPARE_WORD } from "./compare.js";
+import { ACTUAL_WORD, actualFlow, readActual } from "./actuals.js";
 
 const MAX_DAYS = 93; // 一度に変更できるのは約3か月まで
 const WD = ["日", "月", "火", "水", "木", "金", "土"];
@@ -13,6 +14,7 @@ const HELP = `できること：
 ・「1/10の11時は30人までOK」
 ・「明日の予約状況」
 ・「去年と比べてどう？」（月別・週別・曜日別）
+・「今日の実績」（来園した人数を記録）
 ・「1/10を再開して」
 ・「この時間は営業にして」
 ・「明日の受付表」（PDF）
@@ -78,6 +80,7 @@ export function parse(text, today) {
   else if (/受付表|受け付け表|受付票|受付シート|PDF/i.test(t)) p.intent = "sheet";
   else if (/管理(者)?(画面|ページ)/.test(t)) p.intent = "admin";
   else if (COMPARE_WORD.test(t)) p.intent = "compare";
+  else if (ACTUAL_WORD.test(t)) p.intent = "actual";
   else if (/状況|何人|何名|何組|予約(を|は)?(教|見|確認)/.test(t)) p.intent = "status";
   else if (/再開|解除|営業(に|して|する)|開けて|あけて/.test(t)) p.intent = "reopen";
   else if (/定員|\d+\s*(人|名)/.test(t)) p.intent = "capacity";
@@ -369,10 +372,14 @@ export const bookingSummary = (b) => `${label(b.date)} ${b.slot}〜\n${b.name} �
 export const isDayFull = (date, reservations, settings) => publicDayStatus(date, reservations, settings) === "full";
 
 /* ---------- 会話の進行 ---------- */
-export function converse(text, state, { settings, reservations, today }) {
+export function converse(text, state, { settings, reservations, past, today }) {
   const t = text.normalize("NFKC").trim();
   if (/^(いいえ|やめる?|やめて|キャンセル)[。!]?$/.test(t)) {
     return { reply: state ? "やめました。何も変えていません。" : "分かりました。", state: null };
+  }
+  const yes = /^(はい|ok|おっけー?|お願い(します)?)[。!]?$/i.test(t);
+  if (state?.stage === "confirm" && state.intent === "actual" && yes) {
+    return { reply: `登録しました✅\n${state.summary}`, state: null, actual: state.row, notice: `実績を登録しました\n\n${state.summary}` };
   }
   if (state?.stage === "confirm" && state.intent !== "phone" && /^(はい|ok|おっけー?|お願い(します)?)[。!]?$/i.test(t)) {
     const cmd = { ...state, slot: state.slot || "all" };
@@ -381,8 +388,19 @@ export function converse(text, state, { settings, reservations, today }) {
 
   const p = parse(text, today);
   // 電話予約の入力中。ほかの用事を頼まれたら、そちらに切り替える
-  const asksOther = ["help", "admin", "sheet", "status", "compare"].includes(p.intent);
+  const asksOther = ["help", "admin", "sheet", "status", "compare", "actual"].includes(p.intent);
   const startsPhone = PHONE_WORD.test(t) && !asksOther;
+  // 実績の入力中は、人数・売上・日付だけの返事を実績の続きとして受け取る
+  const got = state?.intent === "actual" ? readActual(t, today) : {};
+  const continues = !startsPhone && !["help", "admin", "sheet", "status", "compare", "stop", "reopen"].includes(p.intent) && Object.keys(got).length > 0;
+  if (p.intent === "actual" || continues) {
+    return actualFlow(t, state, { reservations, past, today });
+  }
+  // 合計の数字だけでは記録できない（定員の変更と取り違えないように、ここで聞き返す）
+  if (state?.intent === "actual" && /^\d+\s*(人|名)?[。!]?$/.test(t)) {
+    return { reply: "合計だけでは登録できません。内訳で送ってください。\n（例：大人20 小学生3 幼児2）", buttons: ["やめる"], state };
+  }
+  if (state?.intent === "actual") state = null;
   if (startsPhone) return phoneFlow(t, null, { settings, reservations, today });
   if (state?.intent === "phone") {
     if (!asksOther) return phoneFlow(t, state, { settings, reservations, today });

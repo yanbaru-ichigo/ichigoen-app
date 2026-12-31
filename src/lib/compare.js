@@ -15,6 +15,9 @@ const inSeason = (y, m) => {
   return `${m >= 9 ? y : y + 1}-${String(m).padStart(2, "0")}`;
 };
 
+// 2025-26シーズンは手帳の記録が全日そろっている（それ以降は、実績が無い日は予約の人数）
+const NOTEBOOK_SEASON = 2025;
+
 /* 日ごとの合計 { "2026-01-03": { people, sales } } */
 function byDay(rows, sales) {
   const days = {};
@@ -32,7 +35,6 @@ const sum = (days, ok) => Object.entries(days).filter(([d]) => ok(d))
 const rate = (now, before) => (before ? `（去年の${Math.round((now / before) * 100)}%）` : "");
 const pair = (now, before) => `今年　${num(now.people)}人　${num(now.sales)}円\n去年　${num(before.people)}人　${num(before.sales)}円\n${rate(now.people, before.people)}`.trim();
 
-const NOTE = "※今年は予約の人数（飛び込みは含みません）、去年は実際の来園人数です。";
 export const COMPARE_BUTTONS = ["月別で比較", "週別で比較", "曜日別で比較"];
 export const COMPARE_WORD = /去年|昨年|前年|比較|比べ|くらべ|曜日別|曜日ごと|週別|週ごと|月別|月ごと/;
 
@@ -41,13 +43,18 @@ export function compareText(text, { past, reservations, today }) {
   const t = text.normalize("NFKC");
   const year = seasonOf(today);
   const booked = byDay(reservations, "total");
-  const recorded = byDay(past.filter((r) => seasonOf(r.date) === year - 1), "sales");
-  // 手帳の記録が無いシーズンは、予約どうしで比べる
-  const hasRecord = Object.keys(recorded).length > 0;
-  const before = hasRecord ? recorded : Object.fromEntries(Object.entries(booked).filter(([d]) => seasonOf(d) === year - 1));
+  const actual = byDay(past, "sales");
+  const pick = (days, y) => Object.fromEntries(Object.entries(days).filter(([d]) => seasonOf(d) === y));
+  // そのシーズンの日ごとの数字。実績がある日は、予約より実績を使う
+  const season = (y) => (y === NOTEBOOK_SEASON ? pick(actual, y) : { ...pick(booked, y), ...pick(actual, y) });
+  const now = season(year);
+  const before = season(year - 1);
   if (!Object.keys(before).length) return "去年のデータがまだ登録されていません。";
-  const now = Object.fromEntries(Object.entries(booked).filter(([d]) => seasonOf(d) === year));
-  const note = hasRecord ? NOTE : "※今年も去年も、予約の人数です。";
+  const entered = Object.keys(pick(actual, year)).length;
+  const note = [
+    entered ? `※今年は、実績を入れた${entered}日は実績、ほかの日は予約の人数です。` : "※今年は予約の人数です（飛び込みは含みません）。",
+    year - 1 === NOTEBOOK_SEASON ? "去年は実際の来園人数です。" : "",
+  ].join("");
 
   const day = t.match(/(\d{1,2})\s*(?:\/|月)\s*(\d{1,2})/);
   const monthWord = !day && t.match(/(今月|来月|(\d{1,2})月(?!別|ご))/);
