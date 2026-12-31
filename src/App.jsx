@@ -334,12 +334,20 @@ function adminCancelNotifyMail(r, reason) {
 }
 
 /* ============ 共通UI ============ */
-function Stepper({ value, onChange }) {
+/* free: 管理画面の電話予約用。数字を直接入力でき、30人の上限もない（団体向け） */
+function Stepper({ value, onChange, free }) {
+  const max = free ? 999 : 30;
   return (
     <div className="stepper">
       <button type="button" className="step-btn" onClick={() => onChange(Math.max(0, value - 1))} aria-label="減らす">−</button>
-      <span className="step-num">{value}</span>
-      <button type="button" className="step-btn" onClick={() => onChange(Math.min(30, value + 1))} aria-label="増やす">＋</button>
+      {free ? (
+        <input className="step-input" inputMode="numeric" value={value || ""} placeholder="0" aria-label="人数"
+          onChange={(e) => onChange(Math.min(max, Number(e.target.value.normalize("NFKC").replace(/\D/g, "")) || 0))}
+          onFocus={(e) => e.target.select()} />
+      ) : (
+        <span className="step-num">{value}</span>
+      )}
+      <button type="button" className="step-btn" onClick={() => onChange(Math.min(max, value + 1))} aria-label="増やす">＋</button>
     </div>
   );
 }
@@ -982,7 +990,7 @@ function PhoneBookingForm({ reservations, refresh, settings }) {
       {CATS.map((c) => (
         <div key={c.key} className="cat-row">
           <div className="cat-label">{c.label}</div>
-          <Stepper value={counts[c.key]} onChange={(v) => { setCounts({ ...counts, [c.key]: v }); setError(""); }} />
+          <Stepper free value={counts[c.key]} onChange={(v) => { setCounts({ ...counts, [c.key]: v }); setError(""); }} />
         </div>
       ))}
       <div className="total-box">
