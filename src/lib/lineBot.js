@@ -2,6 +2,7 @@
 import { SLOTS, ALL_SLOTS, STAFF_SLOTS, INITIAL_ACTIVE_SLOTS, resolveDay, slotStatus, publicDayStatus } from "./availability.js";
 import { PRICES } from "./prices.js";
 import { PHONE_MARK } from "./reception.js";
+import { COMPARE_WORD } from "./compare.js";
 
 const MAX_DAYS = 93; // 一度に変更できるのは約3か月まで
 const WD = ["日", "月", "火", "水", "木", "金", "土"];
@@ -11,6 +12,7 @@ const HELP = `できること：
 ・「1/10の予約とめて」
 ・「1/10の11時は30人までOK」
 ・「明日の予約状況」
+・「去年と比べてどう？」（月別・週別・曜日別）
 ・「1/10を再開して」
 ・「この時間は営業にして」
 ・「明日の受付表」（PDF）
@@ -75,6 +77,7 @@ export function parse(text, today) {
   if (/使い方|ヘルプ|help/i.test(t)) p.intent = "help";
   else if (/受付表|受け付け表|受付票|受付シート|PDF/i.test(t)) p.intent = "sheet";
   else if (/管理(者)?(画面|ページ)/.test(t)) p.intent = "admin";
+  else if (COMPARE_WORD.test(t)) p.intent = "compare";
   else if (/状況|何人|何名|何組|予約(を|は)?(教|見|確認)/.test(t)) p.intent = "status";
   else if (/再開|解除|営業(に|して|する)|開けて|あけて/.test(t)) p.intent = "reopen";
   else if (/定員|\d+\s*(人|名)/.test(t)) p.intent = "capacity";
@@ -378,7 +381,7 @@ export function converse(text, state, { settings, reservations, today }) {
 
   const p = parse(text, today);
   // 電話予約の入力中。ほかの用事を頼まれたら、そちらに切り替える
-  const asksOther = ["help", "admin", "sheet", "status"].includes(p.intent);
+  const asksOther = ["help", "admin", "sheet", "status", "compare"].includes(p.intent);
   const startsPhone = PHONE_WORD.test(t) && !asksOther;
   if (startsPhone) return phoneFlow(t, null, { settings, reservations, today });
   if (state?.intent === "phone") {
@@ -386,6 +389,7 @@ export function converse(text, state, { settings, reservations, today }) {
     state = null;
   }
   if (p.intent === "help") return { reply: HELP, state: null };
+  if (p.intent === "compare") return { reply: "", state: null, compare: t }; // 本文はapi/line.jsでデータを読んで作る
   if (p.intent === "admin") return { reply: "管理画面を開きます。ログインが必要です。", state: null, adminLink: true };
   const fresh = p.intent && (!state || p.intent !== state.intent || state.stage === "confirm" || p.from);
   if (!fresh && !state) return { reply: `うまく読み取れませんでした。\n\n${HELP}`, state: null };
