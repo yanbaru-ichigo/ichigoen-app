@@ -163,6 +163,21 @@ async function bookReservation(r) {
   return data?.[0] ?? { ok: false, reason: "error" };
 }
 
+/* 休業日の臨時予約。受付していない日は book_reservation が断るので、管理者の権限で直接登録する。
+   営業設定は変えないので、お客様の予約画面は休業のまま */
+async function insertClosedDayReservation(r) {
+  const { error } = await supabase.from("reservations").insert({
+    id: r.id, date: r.date, slot: r.slot, counts: r.counts, total: r.total, people: r.people,
+    name: r.name, phone: r.phone, email: r.email, note: r.note,
+    status: "active", checked_in: false, created_at: r.createdAt,
+  });
+  if (error) {
+    console.error("closed day insert error", error);
+    return { ok: false, reason: "error" };
+  }
+  return { ok: true };
+}
+
 async function updateReservation(id, fields) {
   // fields は DB カラム名（snake_case）で渡す
   const { error } = await supabase.from("reservations").update(fields).eq("id", id);
@@ -901,11 +916,14 @@ function PhoneBookingForm({ reservations, refresh, settings }) {
 
   const people = calcPeople(counts);
   const total = calcTotal(counts);
+  // お客様が予約できる時間が1つも無い日。団体の臨時予約として、どの時間でも登録できる
+  const dayOff = !!date && SLOTS.every((s) => slotStatus(date, s, reservations, settings).closed);
   const slots = date
-    ? ALL_SLOTS.map((s) => ({ s, st: slotStatus(date, s, reservations, settings) })).filter((x) => !x.st.closed)
+    ? ALL_SLOTS.map((s) => ({ s, st: slotStatus(date, s, reservations, settings) })).filter((x) => dayOff || !x.st.closed)
     : [];
   const st = slots.find((x) => x.s === slot)?.st;
-  const over = !!st && people > st.remaining;
+  const over = !dayOff && !!st && people > st.remaining;
+  const overOnDayOff = dayOff && !!st && st.booked + people > st.capacity;
 
   const register = async () => {
     setBusy(true);
@@ -918,7 +936,7 @@ function PhoneBookingForm({ reservations, refresh, settings }) {
       note: `${PHONE_MARK}${note.trim()}`,
       createdAt: new Date().toISOString(),
     };
-    const result = await bookReservation(r);
+    const result = dayOff ? await insertClosedDayReservation(r) : await bookReservation(r);
     if (!result.ok) {
       setError(result.reason === "capacity_exceeded" || result.reason === "closed"
         ? "この時間の予約枠に入りません。「営業設定」で定員を増やしてから、もう一度登録してください。"
@@ -932,6 +950,7 @@ function PhoneBookingForm({ reservations, refresh, settings }) {
     setMsg(`登録しました（${jpDate(date)} ${slot}〜 ${r.name} 様 ${people}名）`);
     setSlot(""); setCounts(EMPTY_COUNTS); setName(""); setPhone(""); setEmail(""); setNote("");
     setBusy(false);
+    if (dayOff) return; // 休業日は「満員」のお知らせを送らない
     const after = await fetchPublicAvailability(r.date.slice(0, 7), r.date);
     if (after.days?.[r.date] === "full") sendToGAS({ type: "day_full", date: r.date });
   };
@@ -951,10 +970,13 @@ function PhoneBookingForm({ reservations, refresh, settings }) {
       <label className="fld">日付<span className="req">必須</span>
         <input type="date" min={todayStr()} value={date} onChange={(e) => { setDate(e.target.value); setSlot(""); setMsg(""); setError(""); }} />
       </label>
+      {dayOff && <div className="alert">この日は休業日です。団体の臨時予約として登録できます。お客様の予約画面は休業のままです。</div>}
       <label className="fld">時間<span className="req">必須</span>
         <select value={slot} onChange={(e) => { setSlot(e.target.value); setError(""); }}>
-          <option value="">{date && slots.length === 0 ? "この日は営業していません" : "選択してください"}</option>
-          {slots.map(({ s, st: x }) => <option key={s} value={s}>{s}（残り{x.remaining}名）</option>)}
+          <option value="">選択してください</option>
+          {slots.map(({ s, st: x }) => (
+            <option key={s} value={s}>{dayOff ? `${s}${x.booked ? `（予約${x.booked}名）` : ""}` : `${s}（残り${x.remaining}名）`}</option>
+          ))}
         </select>
       </label>
       {CATS.map((c) => (
@@ -980,12 +1002,13 @@ function PhoneBookingForm({ reservations, refresh, settings }) {
         <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} />
       </label>
       {over && <div className="alert">残り{st.remaining}名の枠を超えています。「営業設定」で定員を増やすと登録できます。</div>}
+      {overOnDayOff && <div className="alert">通常の定員（{st.capacity}名）を超えています。休業日の団体予約なので、このまま登録できます。</div>}
       {error && <div className="alert">{error}</div>}
       <div className="btn-row">
         <button type="button" className="btn ghost" onClick={() => { setOpen(false); setMsg(""); setError(""); }}>入力をやめる</button>
         <button type="button" className="btn primary" onClick={register}
           disabled={busy || !date || !slot || people === 0 || over || !name.trim() || !phone.trim() || (!!email.trim() && !email.includes("@"))}>
-          {busy ? "登録中…" : "登録する"}
+          {busy ? "登録中…" : dayOff ? "休業日に登録する" : "登録する"}
         </button>
       </div>
     </div>
