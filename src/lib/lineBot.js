@@ -149,6 +149,7 @@ export function applyCommand(cmd, settings) {
   const next = JSON.parse(JSON.stringify(settings));
   next.dateSettings ||= {};
   const active = next.activeSlots || INITIAL_ACTIVE_SLOTS;
+  const many = cmd.from !== cmd.to; // 期間でまとめての操作
   for (const date of rangeDates(cmd.from, cmd.to)) {
     const ds = (next.dateSettings[date] ||= {});
     const slotOf = (s) => {
@@ -165,13 +166,20 @@ export function applyCommand(cmd, settings) {
       else setMode(cmd.slot, "closed");
     } else if (cmd.intent === "reopen") {
       const { dayClosed, weekdayClosed } = resolveDay(date, next);
-      delete ds.closedAll;
-      if (weekdayClosed) ds.openOverride = true;
+      const stopped = (x) => x && (x.mode === "closed" || x.closed);
       if (cmd.slot === "all") {
+        delete ds.closedAll;
+        // 期間で再開するときは、定休日は開けない（停止の指定を消すだけ）。1日だけ指定したときは開ける
+        if (weekdayClosed && !many) ds.openOverride = true;
         for (const [s, x] of Object.entries(ds.slots || {})) {
-          if (x.mode === "closed" || x.closed) setMode(s, "default");
+          if (stopped(x)) setMode(s, "default");
         }
+      } else if (many && dayClosed) {
+        // 期間で1つの時間を再開するとき、休みの日は休みのまま
+        if (stopped(ds.slots?.[cmd.slot])) setMode(cmd.slot, "default");
       } else {
+        delete ds.closedAll;
+        if (weekdayClosed) ds.openOverride = true;
         // 休園日に1つの時間だけ開けるときは、他の時間は閉めたままにする
         if (dayClosed) for (const s of ALL_SLOTS) setMode(s, "closed");
         setMode(cmd.slot, "open");
@@ -210,8 +218,15 @@ function warnings(c, settings, reservations) {
     const people = booked.reduce((s, r) => s + r.people, 0);
     list.push(`※すでに予約が${booked.length}組（${people}人）あります。予約は残るので、必要ならお客様へ連絡してください。`);
   }
-  if (c.intent === "reopen" && c.slot !== "all" && dates.some((d) => resolveDay(d, settings).dayClosed)) {
-    list.push("※休園の日は、この時間だけを営業にします。");
+  if (c.intent === "reopen") {
+    const days = dates.map((d) => resolveDay(d, settings));
+    if (dates.length === 1) {
+      if (c.slot !== "all" && days[0].dayClosed) list.push("※休園の日は、この時間だけを営業にします。");
+    } else if (c.slot !== "all" && days.some((d) => d.dayClosed)) {
+      list.push("※休みの日（定休日・終日停止の日）は、休みのままです。開けるときは1日ずつ送ってください。");
+    } else if (days.some((d) => d.weekdayClosed && !d.ds?.openOverride)) {
+      list.push("※定休日は休みのままです。開けるときは1日ずつ送ってください。");
+    }
   }
   if (c.intent === "capacity") {
     const next = applyCommand(c, settings);
