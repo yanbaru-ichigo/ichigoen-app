@@ -67,8 +67,22 @@ function readMonth(y, m, today) {
 }
 
 /* ---------- 言葉の読み取り ---------- */
+/* 「2月1日月曜日から」「2/1(月)」の曜日は読み飛ばす。残ると期間がつながらない */
+const dropWeekday = (t) => t.replace(/(\d{1,2}\/\d{1,2}|\d{1,2}月\d{1,2}日|\d{1,2}日|今日|明日|明後日)\s*(?:\([日月火水木金土](?:曜日?)?\)|[日月火水木金土]曜日?)/g, "$1");
+/* 「2月と3月」「2月から3月末まで」「2・3月」のような、月から月まで */
+const MONTH_SEP = "(から|〜|~|-|ー|と|・|,|、)";
+const MONTH_RANGE = new RegExp(`(?<![\\/\\d])(\\d{1,2})\\s*(?:月(?:いっぱい|全部)?\\s*${MONTH_SEP}?|${MONTH_SEP})\\s*(\\d{1,2})月(?!\\s*\\d)(?:末日?)?(?:まで)?(?:いっぱい|全部|全て|すべて|全体|中)?`);
+
+function readMonthRange(m1, m2, sep, today) {
+  if (m1 < 1 || m1 > 12 || m2 < 1 || m2 > 12) return null;
+  // 「と」などで並べた場合は、続きの月だけ（「2月と4月」に3月を含めない）
+  if (!/から|〜|~|-|ー/.test(sep || "") && m2 !== (m1 % 12) + 1) return null;
+  const { to } = readMonth(Number(today.slice(0, 4)), m2, today);
+  const from = makeIso(Number(to.slice(0, 4)) - (m1 > m2 ? 1 : 0), m1, 1);
+  return { from: from < today ? today : from, to };
+}
 export function parse(text, today) {
-  let t = text.normalize("NFKC").trim();
+  let t = dropWeekday(text.normalize("NFKC").trim());
   const p = {};
   const take = (re) => {
     const m = t.match(re);
@@ -84,7 +98,7 @@ export function parse(text, today) {
   else if (/状況|何人|何名|何組|予約(を|は)?(教|見|確認)/.test(t)) p.intent = "status";
   else if (/再開|解除|営業(に|して|する)|開けて|あけて/.test(t)) p.intent = "reopen";
   else if (/定員|\d+\s*(人|名)/.test(t)) p.intent = "capacity";
-  else if (/止|とめ|ストップ|停止|休み|休園|休業|閉め|しめて|中止|クローズ/.test(t)) p.intent = "stop";
+  else if (/止|とめ|ストップ|stop|停止|休み|休園|休業|閉め|しめて|中止|クローズ/i.test(t)) p.intent = "stop";
 
   const num = take(/(\d+)\s*(人|名)/);
   if (num) p.capacity = Number(num[1]);
@@ -95,10 +109,17 @@ export function parse(text, today) {
   if (take(/終日|全日|(?<![月\/\d])(1日|一日)中|全時間|全部の時間|まるごと/)) p.slot = "all";
 
   const [ty, tm] = today.split("-").map(Number);
-  const range = take(new RegExp(`${DAY_TOKEN}\\s*(?:から|〜|~|-|ー)\\s*${DAY_TOKEN.slice(0, -1)}|\\d{1,2})(?:まで)?`));
-  const month = !range && take(/(今月|来月|(\d{1,2})月(?!\s*\d))(いっぱい|全部|全て|すべて|全体|中)?/);
-  const single = !range && !month && take(new RegExp(DAY_TOKEN));
-  if (range) {
+  const months = take(MONTH_RANGE);
+  if (!months) t = t.replace(/(\d{1,2})月末日?/g, (all, m) => {
+    const { to } = readMonth(ty, Number(m), today);
+    return to ? `${Number(m)}/${Number(to.slice(8))}` : all;
+  });
+  const range = !months && take(new RegExp(`${DAY_TOKEN}\\s*(?:から|〜|~|-|ー)\\s*${DAY_TOKEN.slice(0, -1)}|\\d{1,2})(?:まで)?`));
+  const month = !months && !range && take(/(今月|来月|(\d{1,2})月(?!\s*\d))(いっぱい|全部|全て|すべて|全体|中)?/);
+  const single = !months && !range && !month && take(new RegExp(DAY_TOKEN));
+  if (months) {
+    Object.assign(p, readMonthRange(Number(months[1]), Number(months[4]), months[2] || months[3], today) || { unclear: true });
+  } else if (range) {
     p.from = readDay(range[1], today);
     p.to = p.from && readDay(range[2], today, p.from);
   } else if (month) {
@@ -107,7 +128,9 @@ export function parse(text, today) {
   } else if (single) {
     p.from = p.to = readDay(single[1], today);
   }
-  if (!p.from || !p.to) { delete p.from; delete p.to; }
+  // 読み取れていない日付が残っていたら、一部だけで決めつけずに聞き返す
+  if (new RegExp(`${DAY_TOKEN}|\\d{1,2}月|今月|来月`).test(t)) p.unclear = true;
+  if (p.unclear || !p.from || !p.to) { delete p.from; delete p.to; }
 
   const time = take(/(\d{1,2})\s*(?::\s*(\d{2})|時\s*(半)?)/);
   if (time) {
@@ -255,7 +278,7 @@ const countText = (counts) => CAT_NAMES.filter(([k]) => counts[k]).map(([k, name
 
 /* 文の中から、分かる項目をすべて拾う。残りは名前の候補 */
 function readBooking(text, today, expect) {
-  let t = ` ${text} `.replace(PHONE_WORD, " ");
+  let t = ` ${dropWeekday(text)} `.replace(PHONE_WORD, " ");
   const got = {};
   const tel = t.match(TEL);
   if (tel) {
@@ -414,6 +437,8 @@ export function converse(text, state, { settings, reservations, past, today }) {
   const c = fresh ? { ...p } : { ...state, ...p };
   delete c.stage;
   delete c.badTime;
+  if (p.unclear) { delete c.from; delete c.to; }
+  if (p.from) delete c.unclear;
   const ask = (reply, buttons) => ({ reply, buttons: [...buttons, "やめる"], state: c });
 
   if (c.intent === "sheet") {
@@ -421,6 +446,7 @@ export function converse(text, state, { settings, reservations, past, today }) {
     if (c.from !== c.to) return ask("受付表は1日ずつです。日付を1つ送ってください。", ["今日", "明日"]);
     return sheetReply(c.from, settings, reservations);
   }
+  if (!c.from && c.unclear) return ask(`期間がうまく読み取れませんでした。「2/1〜3/31」の形で、もう一度送ってください。`, []);
   if (!c.from) return ask(`いつですか？\n特定の日か、いつからいつまでかを送ってください。\n${DATE_EXAMPLE}`, ["今日", "明日", "今月全部", "来月全部"]);
   if (rangeDates(c.from, c.to).length > MAX_DAYS) return ask("一度に変更できるのは3か月までです。期間を短くしてください。", []);
   if (c.from > c.to) return ask("期間の始まりと終わりが逆のようです。もう一度送ってください。", []);
